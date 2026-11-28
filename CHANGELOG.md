@@ -1,3 +1,8 @@
+## v0.7.0 — Security & operations primitives (candidate)
+- Added TOTP and CSRF primitives, provider-neutral verification/reset token issuing with a console-only development adapter, and a replaceable in-memory rate-limiter implementation.
+- Added PostgreSQL custom-format backup/restore command wrappers and mocked unit tests.
+- Production integration gates remain: cookie-session/CSRF route enforcement, persisted MFA lifecycle, persisted email token workflows, readiness probes, and shared multi-instance limiter.
+
 ## v0.6.0 — PostgreSQL persistence candidate
 - Added an optional psycopg v3 adapter while retaining SQLite for local development.
 - Added compatibility translation for project schema initialization, placeholders, generated IDs and idempotent inserts.
