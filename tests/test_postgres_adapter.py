@@ -10,9 +10,11 @@ from concurrent.futures import ThreadPoolExecutor
 import psycopg
 
 from gss.database import Database, _PostgresConnection
-from gss.marketdata import init_market_db, ingest_demo
-from gss.trading import init_trading, submit_order, cancel_order, portfolio
-from gss.news import init_news, create_source, set_source_status, create_article, moderate_article
+from gss.marketdata import ingest_demo
+from gss.trading import submit_order, cancel_order, portfolio
+from gss.news import create_source, set_source_status, create_article, moderate_article
+from gss.migrations import migrate
+from scripts.migrate_sqlite_to_postgres import migrate_sqlite_to_postgres
 
 
 class PostgreSQLSQLTranslationTests(unittest.TestCase):
