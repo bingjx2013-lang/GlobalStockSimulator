@@ -99,6 +99,17 @@ def migrate_sqlite_to_postgres(sqlite_path, target):
                     destination.executemany(insert_sql, values)
                     copied[table] += len(values)
 
+            # Verify counts before commit so a mismatch rolls the entire copy back.
+            for table, expected in copied.items():
+                if table not in known_source_tables:
+                    continue
+                actual = destination.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                if table in SEEDED_TABLES:
+                    if actual < expected:
+                        raise RuntimeError(f"Post-copy count mismatch for {table}: {expected} -> {actual}")
+                elif actual != expected:
+                    raise RuntimeError(f"Post-copy count mismatch for {table}: {expected} -> {actual}")
+
             for table in SERIAL_TABLES.intersection(known_source_tables):
                 destination.execute(
                     "SELECT setval(pg_get_serial_sequence(%s, 'id'), "
@@ -111,19 +122,6 @@ def migrate_sqlite_to_postgres(sqlite_path, target):
                     "INSERT OR IGNORE INTO schema_migrations(version) VALUES(?)",
                     (version,),
                 )
-
-        # Count validation after the transaction commits. Seeded key-value tables
-        # may retain an adapter default absent from an older SQLite source.
-        for table, expected in copied.items():
-            if table not in known_source_tables:
-                continue
-            with target.connect() as destination:
-                actual = destination.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-            if table in SEEDED_TABLES:
-                if actual < expected:
-                    raise RuntimeError(f"Post-copy count mismatch for {table}: {expected} -> {actual}")
-            elif actual != expected:
-                raise RuntimeError(f"Post-copy count mismatch for {table}: {expected} -> {actual}")
 
     return copied
 
