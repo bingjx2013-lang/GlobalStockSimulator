@@ -78,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
     root=WEB_ROOT.resolve()
     if root not in target.parents or not target.is_file(): return send(self,404,{'error':'Static file not found'})
     raw=target.read_bytes(); self.send_response(200); self.send_header('Content-Type',mimetypes.guess_type(str(target))[0] or 'application/octet-stream'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-cache'); self.end_headers(); self.wfile.write(raw); return
-   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.5.1','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
+   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.6.0','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
    if p=='/markets/exchanges':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM exchanges ORDER BY code')]
     return send(self,200,{'items':rows})
@@ -223,6 +223,6 @@ class Handler(BaseHTTPRequestHandler):
   except Exception as e:return send(self,400,{'error':str(e)})
 def main():
  pw=os.getenv('GSS_OWNER_PASSWORD'); DB.bootstrap_owner(os.getenv('GSS_OWNER_EMAIL'),hash_password(pw) if pw else None)
- host=os.getenv('GSS_HOST','0.0.0.0' if os.getenv('RENDER') else '127.0.0.1');port=int(os.getenv('PORT',os.getenv('GSS_PORT','8080')));print(f'Global Stock Simulator v0.5.1 on http://{host}:{port}')
+ host=os.getenv('GSS_HOST','0.0.0.0' if os.getenv('RENDER') else '127.0.0.1');port=int(os.getenv('PORT',os.getenv('GSS_PORT','8080')));print(f'Global Stock Simulator v0.6.0 on http://{host}:{port}')
  ThreadingHTTPServer((host,port),Handler).serve_forever()
 if __name__=='__main__':main()
