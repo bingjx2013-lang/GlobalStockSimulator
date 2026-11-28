@@ -136,7 +136,7 @@ class Handler(BaseHTTPRequestHandler):
      rows=[dict(x) for x in c.execute('SELECT mc.*,i.symbol,i.exchange_code FROM market_candles mc JOIN instruments i ON i.id=mc.instrument_id WHERE i.symbol=? AND mc.interval=? ORDER BY mc.candle_time DESC LIMIT 500',(q.get('symbol',[''])[0].upper(),q.get('interval',['1d'])[0]))]
     if not rows:
      instrument=instruments(DB,q.get('symbol',[''])[0],limit=1)
-     if instrument: rows=yahoo_candles(instrument[0]['symbol'],instrument[0]['exchange_code'])
+     if instrument: rows=yahoo_candles(instrument[0]['symbol'],instrument[0]['exchange_code'],q.get('interval',['1d'])[0])
     return send(self,200,{'items':rows,'data_status':'delayed' if rows else 'unavailable','source':'yahoo-finance-chart' if rows else None,'observed_at':rows[-1].get('time') if rows else None})
    if p=='/markets/fx':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM fx_rates ORDER BY id DESC LIMIT 100')]
