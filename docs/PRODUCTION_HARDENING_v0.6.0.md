@@ -17,7 +17,7 @@
 
 ## Explicit production blockers
 This branch is not deployable to the public internet until all of the following are completed:
-1. A separate, reviewed SQLite historical-data transfer utility and validation against the actual Supabase target.
+1. Run and independently reconcile the SQLite historical-data transfer utility against the actual Supabase target, then perform staging acceptance.
 2. Production-grade rate limiting shared across instances (the in-process limiter here is only a safety baseline).
 3. Secure browser session/token storage, email verification, password recovery and privileged-account MFA.
 4. Automated tests on the exact final release commit and a successful staging health/auth/trading smoke test.
