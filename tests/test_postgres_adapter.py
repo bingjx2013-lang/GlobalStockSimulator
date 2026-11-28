@@ -45,9 +45,9 @@ class PostgreSQLStackIntegrationTests(unittest.TestCase):
         cls.db = Database()
         if not cls.db.is_postgres:
             raise RuntimeError("PostgreSQL integration job did not select PostgreSQL")
-        init_market_db(cls.db)
-        init_trading(cls.db)
-        init_news(cls.db)
+        versions = migrate(cls.db)
+        if len(versions) != 4:
+            raise AssertionError('Not all schema migrations were applied')
         cls.user = cls.db.register(
             "pg-test-" + uuid.uuid4().hex + "@example.invalid",
             "integration-test-hash",
