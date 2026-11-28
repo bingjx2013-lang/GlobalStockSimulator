@@ -1,4 +1,4 @@
-# Global Stock Simulator v0.7.0 — Cookie session & operations candidate
+# Global Stock Simulator v1.0.0 — Native Android + public data providers
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
 ## v0.7.0 security operations candidate
@@ -35,13 +35,13 @@ Back up the source SQLite file first. Set `GSS_DATABASE_URL` to a fresh, empty P
 - Cross-currency trading and portfolio consolidation are disabled until licensed FX rates are available. Current portfolio market value/unrealized P&L are only calculated for CNY-denominated holdings.
 
 ## Important limitations
-No licensed market-data provider is connected. Demo fixture quotes are synthetic and must never be represented as live prices. The instrument catalogue is only a starter sample. No continuous limit-order matching, market-hours/holiday calendar, corporate actions, short selling, margin, derivatives, WebSocket feed, licensed market/news provider or production deployment is included.
+Public best-effort adapters are available: Tencent QT for supported China/Hong Kong/US symbols labelled `real_time`, Yahoo Finance chart for other mapped markets labelled `delayed`, plus Yahoo Finance and Google News RSS. These are public unofficial sources, not exchange-authorized feeds or an SLA-backed service. Demo fixture quotes are synthetic and must never be represented as live prices. The instrument catalogue is only a starter sample. No continuous limit-order matching, market-hours/holiday calendar, corporate actions, short selling, margin, derivatives, WebSocket feed, licensed market/news provider or production deployment is included.
 
 API reference: `docs/API.md`; phase details: `docs/PHASE3.md`; architecture and production gates: `docs/ARCHITECTURE.md`.
 
 ## Phase 5 clients and administration
 - Open `/` for the responsive Web client; `/admin-ui` for the management console.
-- Android WebView shell project is in `android/`; open that folder in Android Studio and build locally. No prebuilt APK is included.
+- Android client in `android/` is a native Kotlin + Jetpack Compose Material 3 app. Android screens do not embed WebView. API tokens are stored with EncryptedSharedPreferences. Default server: `https://global-stock-simulator.onrender.com`.
 - Owner role can grant/revoke `owner`, `super_admin`, `admin`, and `user` roles. The service prevents demoting or suspending the last active owner and writes role/status changes to `admin_audit`.
 - Public users register and authenticate through the existing API; Web clients use HttpOnly cookie sessions; external API clients may continue using Bearer tokens. The cookie session includes CSRF protection for POST requests.
 
@@ -49,3 +49,10 @@ API reference: `docs/API.md`; phase details: `docs/PHASE3.md`; architecture and 
 See `docs/PHASE4.md` for API and moderation details. The news module is provider-neutral and currently accepts attributed admin-entered drafts; it does not scrape websites or claim a live news feed.
 
 Phase 5 details: `docs/PHASE5.md`. Web client: `/`; administration console: `/admin-ui`; Android Studio project: `android/`.
+
+
+## v1.0.0 native Android
+- Kotlin + Jetpack Compose + Material 3, portrait-friendly dp layouts, navy/cyan visual system; WebView removed from Android.
+- Bearer API compatibility with encrypted local token storage; configurable API base URL.
+- Public quote/news provider adapters return source, data_status, observed_at and refresh status. Provider availability and symbol coverage are best-effort.
+- Build: `gradle --no-daemon -p android assembleDebug`.
