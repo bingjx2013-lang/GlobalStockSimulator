@@ -469,12 +469,13 @@ private fun QuoteDetailScreen(
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var orderSide by remember { mutableStateOf<String?>(null) }
+    var interval by remember { mutableStateOf("1d") }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(quote.symbol) {
+    LaunchedEffect(quote.symbol, interval) {
         loading = true
         try {
-            candles = withContext(Dispatchers.IO) { parseCandles(api.candles("Bearer $token", quote.symbol)) }
+            candles = withContext(Dispatchers.IO) { parseCandles(api.candles("Bearer $token", quote.symbol, interval)) }
         } catch (e: Exception) {
             error = friendlyError(e)
         } finally {
@@ -519,7 +520,16 @@ private fun QuoteDetailScreen(
             item {
                 Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
                     Column(Modifier.padding(14.dp)) {
-                        Text("近 1 个月走势", color = TextMuted, fontSize = 11.sp)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (interval == "1d") "近 1 个月 K 线" else "当日分时", color = TextMuted, fontSize = 11.sp)
+                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                listOf("1m", "5m", "1d").forEach { value ->
+                                    TextButton(onClick = { interval = value }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                                        Text(value, color = if (interval == value) Cyan else TextMuted, fontSize = 11.sp)
+                                    }
+                                }
+                            }
+                        }
                         Spacer(Modifier.height(8.dp))
                         if (loading) Box(Modifier.fillMaxWidth().height(170.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Cyan) }
                         else if (candles.size < 2) Box(Modifier.fillMaxWidth().height(170.dp), contentAlignment = Alignment.Center) {
