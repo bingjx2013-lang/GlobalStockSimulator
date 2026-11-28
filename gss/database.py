@@ -55,14 +55,14 @@ class _PostgresConnection:
             return None
         if statement.upper().startswith("PRAGMA "):
             return None
-        statement = re.sub(r"^BEGIN\\s+IMMEDIATE\\b", "BEGIN", statement, flags=re.I)
-        statement = re.sub(r"INTEGER\\s+PRIMARY\\s+KEY\\s+AUTOINCREMENT", "BIGSERIAL PRIMARY KEY", statement, flags=re.I)
-        statement = re.sub(r"\\bINTEGER\\b", "BIGINT", statement, flags=re.I)
-        statement = re.sub(r"\\s+COLLATE\\s+NOCASE\\b", "", statement, flags=re.I)
-        statement = re.sub(r"DEFAULT\\s*\\(\\s*strftime\\([^)]*\\)\\s*\\)", "DEFAULT CURRENT_TIMESTAMP", statement, flags=re.I)
-        ignored_insert = bool(re.match(r"INSERT\\s+OR\\s+IGNORE\\s+INTO\\b", statement, flags=re.I))
+        statement = re.sub(r"^BEGIN\s+IMMEDIATE\b", "BEGIN", statement, flags=re.I)
+        statement = re.sub(r"INTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT", "BIGSERIAL PRIMARY KEY", statement, flags=re.I)
+        statement = re.sub(r"\bINTEGER\b", "BIGINT", statement, flags=re.I)
+        statement = re.sub(r"\s+COLLATE\s+NOCASE\b", "", statement, flags=re.I)
+        statement = re.sub(r"DEFAULT\s*\(\s*strftime\([^)]*\)\s*\)", "DEFAULT CURRENT_TIMESTAMP", statement, flags=re.I)
+        ignored_insert = bool(re.match(r"INSERT\s+OR\s+IGNORE\s+INTO\b", statement, flags=re.I))
         if ignored_insert:
-            statement = re.sub(r"^INSERT\\s+OR\\s+IGNORE\\s+INTO", "INSERT INTO", statement, flags=re.I)
+            statement = re.sub(r"^INSERT\s+OR\s+IGNORE\s+INTO", "INSERT INTO", statement, flags=re.I)
             statement = statement.rstrip(";") + " ON CONFLICT DO NOTHING"
         statement = statement.replace("?", "%s")
         return statement, ignored_insert
@@ -72,7 +72,7 @@ class _PostgresConnection:
         if translated is None:
             return _PostgresCursor(self._connection.cursor())
         statement, ignored_insert = translated
-        match = re.match(r"INSERT\\s+INTO\\s+([a-z_][a-z0-9_]*)", statement, flags=re.I)
+        match = re.match(r"INSERT\s+INTO\s+([a-z_][a-z0-9_]*)", statement, flags=re.I)
         returns_id = bool(match and match.group(1).lower() in self._ID_TABLES and not ignored_insert and " RETURNING " not in statement.upper())
         if returns_id:
             statement = statement.rstrip(";") + " RETURNING id"
