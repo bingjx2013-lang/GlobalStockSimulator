@@ -1,0 +1,94 @@
+name: v0.6.0 Android build and GitHub Release
+
+on:
+  workflow_run:
+    workflows: ["Python CI"]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-release:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the exact CI-validated main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+
+      - name: Verify this is the v0.6.0 release commit
+        shell: bash
+        run: |
+          test "$(tr -d '\r\n' < VERSION.txt)" = "0.6.0"
+          test "$(git rev-parse HEAD)" = "${{ github.event.workflow_run.head_sha }}"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK 34
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+
+      - name: Set up Gradle 8.2.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.2.1'
+
+      - name: Build Android debug APK
+        run: gradle --no-daemon -p android assembleDebug
+
+      - name: Package source and debug APK
+        shell: bash
+        run: |
+          mkdir -p dist
+          git archive --format=zip --output=dist/GlobalStockSimulator_v0.6.0_Source.zip HEAD
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/GlobalStockSimulator_v0.6.0_android-debug.apk
+          sha256sum dist/GlobalStockSimulator_v0.6.0_Source.zip dist/GlobalStockSimulator_v0.6.0_android-debug.apk > dist/SHA256SUMS.txt
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlobalStockSimulator-v0.6.0-release-assets
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Create v0.6.0 tag and publish Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v0.6.0
+          target_commitish: ${{ github.event.workflow_run.head_sha }}
+          name: Global Stock Simulator v0.6.0
+          body: |
+            ## v0.6.0 — PostgreSQL persistence milestone
+
+            - SQLite remains available for local development.
+            - Added PostgreSQL/psycopg v3 persistence adapter and versioned schema migrations.
+            - Added PostgreSQL transaction row locks and SQLite-to-PostgreSQL transfer utility.
+            - CI validates SQLite and PostgreSQL 17 integration suites.
+
+            ## Downloads
+            - `GlobalStockSimulator_v0.6.0_Source.zip`: exact source snapshot for this tag.
+            - `GlobalStockSimulator_v0.6.0_android-debug.apk`: unsigned/debug Android build for testing only.
+            - `SHA256SUMS.txt`: asset checksums.
+
+            GitHub also provides the automatic source-code ZIP and tar.gz archives for this tag.
+
+            ## Production status
+            This is a development milestone, not a production deployment. No public hosting has been provisioned. Licensed market/news feeds, distributed rate limiting, hardened sessions, email verification/password recovery, privileged-account MFA, Supabase staging acceptance, backups/restore and monitoring remain outstanding.
+          files: |
+            dist/GlobalStockSimulator_v0.6.0_Source.zip
+            dist/GlobalStockSimulator_v0.6.0_android-debug.apk
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          make_latest: true

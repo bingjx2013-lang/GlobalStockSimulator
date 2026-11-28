@@ -1,10 +1,20 @@
-# Global Stock Simulator v0.5.0 — Phase 5
-Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+; standard library only.
+# Global Stock Simulator v0.6.0 — PostgreSQL persistence candidate
+Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
 ## Run locally
 Set `GSS_OWNER_EMAIL`, `GSS_OWNER_PASSWORD` (at least 12 characters) and a strong `GSS_TOKEN_SECRET`, then run `python -m gss.server`. Default URL: `http://127.0.0.1:8080`. Set `GSS_HOST`, `GSS_PORT`, `GSS_DB` as needed. Do not expose this development server directly to the public internet.
 
 Default new-user capital is `GSS_DEFAULT_CAPITAL_MINOR=100000000` (CNY fen = ¥1,000,000.00). This is virtual money only. Changing the default affects future accounts, not existing accounts.
+
+## Database backends
+- Local development defaults to SQLite (`GSS_DB=data/gss.sqlite3`).
+- Set `GSS_DATABASE_URL` to a PostgreSQL connection URI to select PostgreSQL; install dependencies with `python -m pip install -r requirements.txt`.
+- Startup applies the idempotent schema steps tracked in `schema_migrations`. Production mode (`GSS_ENV=production`) requires `GSS_DATABASE_URL` and refuses SQLite fallback.
+- Do not commit database URLs or passwords. Use the Supabase connection string from its dashboard and store it as a protected hosting secret.
+- The adapter and schema migrations are tested in CI against PostgreSQL 17. A one-time, fail-closed SQLite historical-data transfer utility is provided at `scripts/migrate_sqlite_to_postgres.py`; its transfer path is exercised by PostgreSQL 17 CI. Actual import into the project's Supabase instance and production staging validation have not been performed.
+
+## SQLite to PostgreSQL transfer
+Back up the source SQLite file first. Set `GSS_DATABASE_URL` to a fresh, empty PostgreSQL target, then run `python -m scripts.migrate_sqlite_to_postgres /path/to/gss.sqlite3`. The utility aborts if business tables in the target already contain rows or migration history exists; it is not an incremental merge tool.
 
 ## Tests
 `python -m unittest discover -s tests -v`

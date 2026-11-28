@@ -41,7 +41,7 @@ class Phase5HTTPTests(unittest.TestCase):
         except urllib.error.HTTPError as e:
             return e.code, json.loads(e.read() or b'{}')
     def test_health_and_web_entrypoints(self):
-        s,d=self.request('GET','/health'); self.assertEqual(s,200); self.assertEqual(d['version'],'0.5.0')
+        s,d=self.request('GET','/health'); self.assertEqual(s,200); self.assertEqual(d['version'],'0.6.0')
         s,_=self.request('GET','/'); self.assertEqual(s,200)
         s,_=self.request('GET','/admin-ui'); self.assertEqual(s,200)
         s,_=self.request('GET','/assets/app.js'); self.assertEqual(s,200)

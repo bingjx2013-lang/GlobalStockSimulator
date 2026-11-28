@@ -1,3 +1,6 @@
+-- LEGACY REFERENCE SNAPSHOT ONLY (pre-v0.6.0); not applied by the application.
+-- Runtime schema source of truth: gss/database.py + gss/migrations.py.
+-- Do not apply this file to a v0.6.0 database.
 -- PostgreSQL target schema for Phase 2
 CREATE TABLE exchanges(code TEXT PRIMARY KEY,name TEXT NOT NULL,country TEXT NOT NULL,timezone TEXT NOT NULL,currency CHAR(3) NOT NULL,status TEXT NOT NULL DEFAULT 'planned');
 CREATE TABLE instruments(id BIGSERIAL PRIMARY KEY,symbol TEXT NOT NULL,name TEXT NOT NULL,exchange_code TEXT NOT NULL REFERENCES exchanges(code),asset_type TEXT NOT NULL DEFAULT 'equity',currency CHAR(3) NOT NULL,country TEXT NOT NULL,is_active BOOLEAN NOT NULL DEFAULT TRUE,UNIQUE(exchange_code,symbol));

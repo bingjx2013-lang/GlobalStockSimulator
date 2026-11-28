@@ -1,0 +1,2 @@
+# PostgreSQL is optional for local SQLite development and required for production hosting.
+psycopg[binary]>=3.2,<4

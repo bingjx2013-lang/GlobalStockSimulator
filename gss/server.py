@@ -1,20 +1,59 @@
-import json, os, re, mimetypes
+import json, os, re, mimetypes, time, threading
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlparse
 from .database import Database
+from .migrations import migrate
 from .security import hash_password,verify_password,issue_token,read_token
-from .marketdata import init_market_db, instruments, ingest_demo, latest, quote, sources
-from .trading import init_trading, submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
-from .news import init_news, create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
-DB=Database(); init_market_db(DB); init_trading(DB); init_news(DB); SECRET=os.getenv('GSS_TOKEN_SECRET','INSECURE-LOCAL-DEV-ONLY-CHANGE-ME'); TTL=int(os.getenv('GSS_TOKEN_TTL_SECONDS','86400'))
+from .marketdata import instruments, ingest_demo, latest, quote, sources
+from .trading import submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
+from .news import create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
+ENV=os.getenv('GSS_ENV','development').lower()
+SECRET=os.getenv('GSS_TOKEN_SECRET','')
+if ENV=='production':
+ if len(SECRET)<32 or SECRET in ('INSECURE-LOCAL-DEV-ONLY-CHANGE-ME','REPLACE_WITH_LONG_RANDOM_SECRET'):
+  raise RuntimeError('Production requires GSS_TOKEN_SECRET with at least 32 characters')
+ if not os.getenv('GSS_DATABASE_URL'):
+  raise RuntimeError('Production requires GSS_DATABASE_URL; SQLite is local-development only')
+ if not os.getenv('GSS_OWNER_EMAIL') or len(os.getenv('GSS_OWNER_PASSWORD',''))<16:
+  raise RuntimeError('Production requires GSS_OWNER_EMAIL and GSS_OWNER_PASSWORD (16+ characters)')
+if not SECRET:
+ SECRET='LOCAL-ONLY-SECRET-CHANGE-ME'
+TTL=int(os.getenv('GSS_TOKEN_TTL_SECONDS','86400'))
+DB=Database(); migrate(DB)
+ALLOWED_ORIGINS={x.strip() for x in os.getenv('GSS_ALLOWED_ORIGINS','').split(',') if x.strip()}
+RATE_LIMIT=int(os.getenv('GSS_RATE_LIMIT_PER_MINUTE','120'))
+_RATE_LOCK=threading.Lock(); _RATE_BUCKETS={}
 RANK={'user':1,'admin':2,'super_admin':3,'owner':4}
 WEB_ROOT=Path(__file__).resolve().parent.parent/'web'
 def send(h,status,obj):
- raw=json.dumps(obj,ensure_ascii=False).encode(); h.send_response(status); h.send_header('Content-Type','application/json; charset=utf-8'); h.send_header('Content-Length',str(len(raw))); h.send_header('Access-Control-Allow-Origin','*'); h.send_header('Access-Control-Allow-Headers','Authorization, Content-Type'); h.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS'); h.end_headers(); h.wfile.write(raw)
+ raw=json.dumps(obj,ensure_ascii=False).encode(); h.send_response(status); h.send_header('Content-Type','application/json; charset=utf-8'); h.send_header('Content-Length',str(len(raw)))
+ origin=h.headers.get('Origin')
+ if ENV!='production' and not ALLOWED_ORIGINS: h.send_header('Access-Control-Allow-Origin','*')
+ elif origin and (origin in ALLOWED_ORIGINS or origin==f"{'https' if h.headers.get('X-Forwarded-Proto')=='https' else 'http'}://{h.headers.get('Host','')}"):
+  h.send_header('Access-Control-Allow-Origin',origin); h.send_header('Vary','Origin')
+ h.send_header('Access-Control-Allow-Headers','Authorization, Content-Type'); h.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Referrer-Policy','strict-origin-when-cross-origin'); h.end_headers()
+ if status!=204: h.wfile.write(raw)
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args): print('[GSS]',fmt%args)
- def do_OPTIONS(self):send(self,204,{})
+ def _limited(self):
+  now=time.time(); key=(self.client_address[0],urlparse(self.path).path); window=int(now//60)
+  with _RATE_LOCK:
+   for k,v in list(_RATE_BUCKETS.items()):
+    if v[0]<window-1: _RATE_BUCKETS.pop(k,None)
+   bucket=_RATE_BUCKETS.get(key,(window,0))
+   if bucket[0]!=window: bucket=(window,0)
+   if bucket[1]>=RATE_LIMIT: return True
+   _RATE_BUCKETS[key]=(window,bucket[1]+1)
+  return False
+ def _guard(self):
+  if self._limited(): send(self,429,{'error':'Rate limit exceeded'}); return False
+  return True
+ def do_OPTIONS(self):
+  origin=self.headers.get('Origin')
+  if ENV=='production' and origin and ALLOWED_ORIGINS and origin not in ALLOWED_ORIGINS:
+   return send(self,403,{'error':'Origin not allowed'})
+  send(self,204,{})
  def body(self):
   n=int(self.headers.get('Content-Length','0'))
   if n>1000000:raise ValueError('Body too large')
@@ -30,6 +69,7 @@ class Handler(BaseHTTPRequestHandler):
   if RANK[u['role']]<RANK[role]:raise PermissionError('Insufficient role')
   return u
  def do_GET(self):
+  if not self._guard(): return
   try:
    p=urlparse(self.path).path
    if p in ('/','/app','/admin-ui') or p.startswith('/assets/'):
@@ -38,7 +78,7 @@ class Handler(BaseHTTPRequestHandler):
     root=WEB_ROOT.resolve()
     if root not in target.parents or not target.is_file(): return send(self,404,{'error':'Static file not found'})
     raw=target.read_bytes(); self.send_response(200); self.send_header('Content-Type',mimetypes.guess_type(str(target))[0] or 'application/octet-stream'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-cache'); self.end_headers(); self.wfile.write(raw); return
-   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.5.0','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
+   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.6.0','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
    if p=='/markets/exchanges':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM exchanges ORDER BY code')]
     return send(self,200,{'items':rows})
@@ -110,6 +150,7 @@ class Handler(BaseHTTPRequestHandler):
   except PermissionError as e:return send(self,401 if 'Authentication required' in str(e) else 403,{'error':str(e)})
   except Exception as e:return send(self,400,{'error':str(e)})
  def do_POST(self):
+  if not self._guard(): return
   try:
    p=urlparse(self.path).path; d=self.body()
    if p=='/auth/register':
@@ -182,6 +223,6 @@ class Handler(BaseHTTPRequestHandler):
   except Exception as e:return send(self,400,{'error':str(e)})
 def main():
  pw=os.getenv('GSS_OWNER_PASSWORD'); DB.bootstrap_owner(os.getenv('GSS_OWNER_EMAIL'),hash_password(pw) if pw else None)
- host=os.getenv('GSS_HOST','127.0.0.1');port=int(os.getenv('GSS_PORT','8080'));print(f'Global Stock Simulator v0.5.0 on http://{host}:{port}')
+ host=os.getenv('GSS_HOST','0.0.0.0' if os.getenv('RENDER') else '127.0.0.1');port=int(os.getenv('PORT',os.getenv('GSS_PORT','8080')));print(f'Global Stock Simulator v0.6.0 on http://{host}:{port}')
  ThreadingHTTPServer((host,port),Handler).serve_forever()
 if __name__=='__main__':main()
