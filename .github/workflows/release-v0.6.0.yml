@@ -1,4 +1,4 @@
-name: v0.7.0 Android build and GitHub Release
+name: v1.0.0 Android build and GitHub Release
 
 on:
   workflow_run:
@@ -69,7 +69,7 @@ jobs:
           target_commitish: ${{ github.event.workflow_run.head_sha }}
           name: Global Stock Simulator v0.7.0
           body: |
-            ## v0.7.0 — Cookie sessions, CSRF and operations baseline
+            ## v0.7.0 — Native Android and public-data integration
 
             - Persistent server-side web sessions with HttpOnly cookies and session revocation.
             - Double-submit CSRF enforcement for cookie-authenticated POST requests; Bearer API compatibility retained.
@@ -85,7 +85,7 @@ jobs:
             GitHub also provides the automatic source-code ZIP and tar.gz archives for this tag.
 
             ## Production status
-            This is a development milestone, not a production deployment. No public hosting has been provisioned. Licensed market/news feeds, distributed rate limiting, persisted privileged-account MFA, persisted email verification/password recovery, managed-database restore drills and monitoring remain outstanding. The Android APK is unsigned/debug-only.
+            This is a development milestone, not a production deployment. No new hosting or paid resources are provisioned. Public quote/RSS sources are unofficial best-effort sources, not licensed exchange feeds. The Android APK is unsigned/debug-only.
           files: |
             dist/GlobalStockSimulator_v0.7.0_Source.zip
             dist/GlobalStockSimulator_v0.7.0_android-debug.apk
