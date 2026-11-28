@@ -1,3 +1,12 @@
+## v0.6.0 — PostgreSQL persistence candidate
+- Added an optional psycopg v3 adapter while retaining SQLite for local development.
+- Added compatibility translation for project schema initialization, placeholders, generated IDs and idempotent inserts.
+- Added account, position and order row locks for PostgreSQL trading/adjustment transactions.
+- Added versioned, idempotent schema migration tracking (`schema_migrations`).
+- Added CI integration tests against a real PostgreSQL 17 service; SQLite tests remain enabled.
+- Production mode now requires `GSS_DATABASE_URL` and refuses SQLite fallback.
+- Candidate is still not approved for public deployment: historical SQLite data transfer, shared rate limiting, session hardening, account verification/MFA, backups and staging validation remain outstanding.
+
 ## v0.5.1 — Production hardening candidate
 - Added production fail-closed checks for strong token secrets and bootstrap owner credentials.
 - Added configurable CORS allow-list, basic per-IP/per-route throttling, and security response headers.
