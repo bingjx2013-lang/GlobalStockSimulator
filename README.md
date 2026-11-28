@@ -1,4 +1,4 @@
-## Global Stock Simulator v0.6.0 — PostgreSQL persistence candidate
+# Global Stock Simulator v0.6.0 — PostgreSQL persistence candidate
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
 ## Run locally
