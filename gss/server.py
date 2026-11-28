@@ -20,7 +20,7 @@ if ENV=='production':
 if not SECRET:
  SECRET='LOCAL-ONLY-SECRET-CHANGE-ME'
 TTL=int(os.getenv('GSS_TOKEN_TTL_SECONDS','86400'))
-DB=Database(); init_market_db(DB); init_trading(DB); init_news(DB)
+DB=Database(); migrate(DB)
 ALLOWED_ORIGINS={x.strip() for x in os.getenv('GSS_ALLOWED_ORIGINS','').split(',') if x.strip()}
 RATE_LIMIT=int(os.getenv('GSS_RATE_LIMIT_PER_MINUTE','120'))
 _RATE_LOCK=threading.Lock(); _RATE_BUCKETS={}
