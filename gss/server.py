@@ -7,6 +7,7 @@ from .migrations import migrate
 from .security import hash_password,verify_password,issue_token,read_token
 from .marketdata import instruments, ingest_demo, latest, quote, sources
 from .trading import submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
+from .providers import refresh_quotes, yahoo_candles, rss_news
 from .news import create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
 ENV=os.getenv('GSS_ENV','development').lower()
 SECRET=os.getenv('GSS_TOKEN_SECRET','')
@@ -119,7 +120,10 @@ class Handler(BaseHTTPRequestHandler):
     from urllib.parse import parse_qs
     q=parse_qs(urlparse(self.path).query)
     return send(self,200,{'items':instruments(DB,q.get('q',[None])[0],q.get('exchange',[None])[0],q.get('limit',[100])[0]),'complete_universe':False})
-   if p=='/markets/quotes':return send(self,200,{'items':latest(DB),'licensed_live_feed_connected':False})
+   if p=='/markets/quotes':
+    state=refresh_quotes(DB)
+    items=latest(DB)
+    return send(self,200,{'items':items,'data_status':'mixed' if items else 'unavailable','source':'provider-adapters','observed_at':state.get('refreshed_at'),'refresh':state,'licensed_live_feed_connected':False})
    if p.startswith('/markets/quote/'):
     item=quote(DB,p.rsplit('/',1)[-1])
     return send(self,200,{'quote':item} if item else {'error':'Quote not found'},200 if item else 404)
@@ -128,7 +132,10 @@ class Handler(BaseHTTPRequestHandler):
     q=parse_qs(urlparse(self.path).query)
     with DB.connect() as c:
      rows=[dict(x) for x in c.execute('SELECT mc.*,i.symbol,i.exchange_code FROM market_candles mc JOIN instruments i ON i.id=mc.instrument_id WHERE i.symbol=? AND mc.interval=? ORDER BY mc.candle_time DESC LIMIT 500',(q.get('symbol',[''])[0].upper(),q.get('interval',['1d'])[0]))]
-    return send(self,200,{'items':rows,'note':'No provider ingestion configured'})
+    if not rows:
+     instrument=instruments(DB,q.get('symbol',[''])[0],limit=1)
+     if instrument: rows=yahoo_candles(instrument[0]['symbol'],instrument[0]['exchange_code'])
+    return send(self,200,{'items':rows,'data_status':'delayed' if rows else 'unavailable','source':'yahoo-finance-chart' if rows else None,'observed_at':rows[-1].get('time') if rows else None})
    if p=='/markets/fx':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM fx_rates ORDER BY id DESC LIMIT 100')]
     return send(self,200,{'items':rows,'note':'No FX feed configured; no synthetic rates are created'})
@@ -137,7 +144,10 @@ class Handler(BaseHTTPRequestHandler):
     from urllib.parse import parse_qs
     q=parse_qs(urlparse(self.path).query)
     items=get_articles(DB,'published',q.get('symbol',[None])[0],q.get('category',[None])[0],q.get('article_type',[None])[0],q.get('q',[None])[0],q.get('limit',[50])[0],True)
-    return send(self,200,{'items':items,'live_provider_connected':False,'note':'Only reviewed, attributed articles are shown; no live news provider is connected'})
+    live=rss_news()
+    seen={x.get('canonical_url') for x in items}
+    items += [x for x in live if x['canonical_url'] not in seen]
+    return send(self,200,{'items':items[:100],'data_status':'delayed' if live else 'unavailable','source':'yahoo-finance-rss+google-news-rss' if live else None,'observed_at':live[0]['observed_at'] if live else None,'refresh':{'status':'ok' if live else 'unavailable','items':len(live)}})
    if p.startswith('/news/article/'):
     item=get_article(DB,int(p.rsplit('/',1)[-1]))
     return send(self,200 if item else 404,{'article':item} if item else {'error':'Article not found'})
