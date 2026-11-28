@@ -69,7 +69,7 @@ jobs:
           target_commitish: ${{ github.event.workflow_run.head_sha }}
           name: Global Stock Simulator v0.7.0
           body: |
-            ## v0.7.0 — PostgreSQL persistence milestone
+            ## v0.7.0 — Cookie sessions, CSRF and operations baseline
 
             - Persistent server-side web sessions with HttpOnly cookies and session revocation.
             - Double-submit CSRF enforcement for cookie-authenticated POST requests; Bearer API compatibility retained.
