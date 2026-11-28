@@ -32,7 +32,7 @@ def send(h,status,obj):
  if ENV!='production' and not ALLOWED_ORIGINS: h.send_header('Access-Control-Allow-Origin','*')
  elif origin and (origin in ALLOWED_ORIGINS or origin==f"{'https' if h.headers.get('X-Forwarded-Proto')=='https' else 'http'}://{h.headers.get('Host','')}"):
   h.send_header('Access-Control-Allow-Origin',origin); h.send_header('Vary','Origin')
- h.send_header('Access-Control-Allow-Headers','Authorization, Content-Type'); h.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Referrer-Policy','strict-origin-when-cross-origin'); h.end_headers()
+ h.send_header('Access-Control-Allow-Headers','Authorization, Content-Type, X-CSRF-Token'); h.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Referrer-Policy','strict-origin-when-cross-origin'); h.end_headers()
  if status!=204: h.wfile.write(raw)
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args): print('[GSS]',fmt%args)
