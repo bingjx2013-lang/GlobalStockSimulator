@@ -33,6 +33,7 @@ def migrate_sqlite_to_postgres(sqlite_path, target):
         raise FileNotFoundError(str(source_path))
 
     with sqlite3.connect(str(source_path)) as source:
+        source.execute('BEGIN')
         source.row_factory = sqlite3.Row
         available = {
             row["name"] for row in source.execute(
