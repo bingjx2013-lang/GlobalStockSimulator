@@ -11,7 +11,10 @@ Default new-user capital is `GSS_DEFAULT_CAPITAL_MINOR=100000000` (CNY fen = ¥1
 - Set `GSS_DATABASE_URL` to a PostgreSQL connection URI to select PostgreSQL; install dependencies with `python -m pip install -r requirements.txt`.
 - Startup applies the idempotent schema steps tracked in `schema_migrations`. Production mode (`GSS_ENV=production`) requires `GSS_DATABASE_URL` and refuses SQLite fallback.
 - Do not commit database URLs or passwords. Use the Supabase connection string from its dashboard and store it as a protected hosting secret.
-- The adapter and schema migrations are tested in CI against PostgreSQL 17. A separate historical SQLite-data transfer utility and production staging validation are not yet complete.
+- The adapter and schema migrations are tested in CI against PostgreSQL 17. A one-time, fail-closed SQLite historical-data transfer utility is provided at `scripts/migrate_sqlite_to_postgres.py`; its transfer path is exercised by PostgreSQL 17 CI. Actual import into the project's Supabase instance and production staging validation have not been performed.
+
+## SQLite to PostgreSQL transfer
+Back up the source SQLite file first. Set `GSS_DATABASE_URL` to a fresh, empty PostgreSQL target, then run `python -m scripts.migrate_sqlite_to_postgres /path/to/gss.sqlite3`. The utility aborts if business tables in the target already contain rows or migration history exists; it is not an incremental merge tool.
 
 ## Tests
 `python -m unittest discover -s tests -v`
