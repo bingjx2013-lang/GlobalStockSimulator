@@ -1,4 +1,4 @@
-# Android client v0.5.0
+# Android client v0.6.0
 
 This is a native Android WebView shell for the responsive first-party web client. It lets a tester enter the API/web server address (for a phone on the same LAN, use the server's LAN IP and port; Android emulator commonly uses `10.0.2.2`). The actual business UI and authentication are served by the same-origin web app, avoiding divergent API implementations.
 
