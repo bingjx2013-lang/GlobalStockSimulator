@@ -5,7 +5,8 @@
 - Added versioned, idempotent schema migration tracking (`schema_migrations`).
 - Added CI integration tests against a real PostgreSQL 17 service; SQLite tests remain enabled.
 - Production mode now requires `GSS_DATABASE_URL` and refuses SQLite fallback.
-- Candidate is still not approved for public deployment: historical SQLite data transfer, shared rate limiting, session hardening, account verification/MFA, backups and staging validation remain outstanding.
+- Added a one-time, fail-closed SQLite-to-PostgreSQL data transfer utility and PostgreSQL 17 CI coverage for historical account, ledger, quote, trade and news migration.
+- Candidate is still not approved for public deployment: actual Supabase import/staging, shared rate limiting, session hardening, account verification/MFA, backups and monitoring remain outstanding.
 
 ## v0.5.1 — Production hardening candidate
 - Added production fail-closed checks for strong token secrets and bootstrap owner credentials.
