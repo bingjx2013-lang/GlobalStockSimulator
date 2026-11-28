@@ -26,6 +26,7 @@ RATE_LIMIT=int(os.getenv('GSS_RATE_LIMIT_PER_MINUTE','120'))
 _RATE_LOCK=threading.Lock(); _RATE_BUCKETS={}
 RANK={'user':1,'admin':2,'super_admin':3,'owner':4}
 WEB_ROOT=Path(__file__).resolve().parent.parent/'web'
+VERSION=(Path(__file__).resolve().parent.parent/'VERSION.txt').read_text().strip()
 def send(h,status,obj):
  raw=json.dumps(obj,ensure_ascii=False).encode(); h.send_response(status); h.send_header('Content-Type','application/json; charset=utf-8'); h.send_header('Content-Length',str(len(raw)))
  origin=h.headers.get('Origin')
@@ -108,9 +109,9 @@ class Handler(BaseHTTPRequestHandler):
    if p=='/ready':
     try:
      with DB.connect() as c:c.execute('SELECT 1').fetchone()
-     return send(self,200,{'status':'ready','database':'ok','version':'0.7.0'})
+     return send(self,200,{'status':'ready','database':'ok','version':VERSION})
     except Exception:return send(self,503,{'status':'not_ready','database':'unavailable'})
-   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.7.0','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
+   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':VERSION,'phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
    if p=='/markets/exchanges':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM exchanges ORDER BY code')]
     return send(self,200,{'items':rows})
@@ -270,6 +271,6 @@ class Handler(BaseHTTPRequestHandler):
   except Exception as e:return send(self,400,{'error':str(e)})
 def main():
  pw=os.getenv('GSS_OWNER_PASSWORD'); DB.bootstrap_owner(os.getenv('GSS_OWNER_EMAIL'),hash_password(pw) if pw else None)
- host=os.getenv('GSS_HOST','0.0.0.0' if os.getenv('RENDER') else '127.0.0.1');port=int(os.getenv('PORT',os.getenv('GSS_PORT','8080')));print(f'Global Stock Simulator v0.6.0 on http://{host}:{port}')
+ host=os.getenv('GSS_HOST','0.0.0.0' if os.getenv('RENDER') else '127.0.0.1');port=int(os.getenv('PORT',os.getenv('GSS_PORT','8080')));print(f'Global Stock Simulator v{VERSION} on http://{host}:{port}')
  ThreadingHTTPServer((host,port),Handler).serve_forever()
 if __name__=='__main__':main()
