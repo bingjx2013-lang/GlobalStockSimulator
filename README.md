@@ -1,7 +1,7 @@
 # Global Stock Simulator v0.6.0 — PostgreSQL persistence candidate
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
-## Run locally
+## v0.7.0 security operations candidate\nSee `docs/SECURITY_OPERATIONS_V0.7.md`. Security helpers and backup tooling are provided, but this candidate is not production-ready: session-cookie enforcement, persisted MFA/email workflows, readiness checks and shared rate limiting still require integration and staging acceptance.\n\n## Run locally
 Set `GSS_OWNER_EMAIL`, `GSS_OWNER_PASSWORD` (at least 12 characters) and a strong `GSS_TOKEN_SECRET`, then run `python -m gss.server`. Default URL: `http://127.0.0.1:8080`. Set `GSS_HOST`, `GSS_PORT`, `GSS_DB` as needed. Do not expose this development server directly to the public internet.
 
 Default new-user capital is `GSS_DEFAULT_CAPITAL_MINOR=100000000` (CNY fen = ¥1,000,000.00). This is virtual money only. Changing the default affects future accounts, not existing accounts.
