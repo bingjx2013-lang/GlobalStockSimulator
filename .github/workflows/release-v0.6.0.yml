@@ -1,4 +1,4 @@
-name: v0.6.0 Android build and GitHub Release
+name: v0.7.0 Android build and GitHub Release
 
 on:
   workflow_run:
@@ -21,10 +21,10 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha }}
 
-      - name: Verify this is the v0.6.0 release commit
+      - name: Verify this is the v0.7.0 release commit
         shell: bash
         run: |
-          test "$(tr -d '\r\n' < VERSION.txt)" = "0.6.0"
+          test "$(tr -d '\r\n' < VERSION.txt)" = "0.7.0"
           test "$(git rev-parse HEAD)" = "${{ github.event.workflow_run.head_sha }}"
 
       - name: Set up JDK 17
@@ -50,44 +50,45 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          git archive --format=zip --output=dist/GlobalStockSimulator_v0.6.0_Source.zip HEAD
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/GlobalStockSimulator_v0.6.0_android-debug.apk
-          sha256sum dist/GlobalStockSimulator_v0.6.0_Source.zip dist/GlobalStockSimulator_v0.6.0_android-debug.apk > dist/SHA256SUMS.txt
+          git archive --format=zip --output=dist/GlobalStockSimulator_v0.7.0_Source.zip HEAD
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/GlobalStockSimulator_v0.7.0_android-debug.apk
+          sha256sum dist/GlobalStockSimulator_v0.7.0_Source.zip dist/GlobalStockSimulator_v0.7.0_android-debug.apk > dist/SHA256SUMS.txt
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: GlobalStockSimulator-v0.6.0-release-assets
+          name: GlobalStockSimulator-v0.7.0-release-assets
           path: dist/*
           if-no-files-found: error
           retention-days: 30
 
-      - name: Create v0.6.0 tag and publish Release
+      - name: Create v0.7.0 tag and publish Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v0.6.0
+          tag_name: v0.7.0
           target_commitish: ${{ github.event.workflow_run.head_sha }}
-          name: Global Stock Simulator v0.6.0
+          name: Global Stock Simulator v0.7.0
           body: |
-            ## v0.6.0 — PostgreSQL persistence milestone
+            ## v0.7.0 — PostgreSQL persistence milestone
 
-            - SQLite remains available for local development.
-            - Added PostgreSQL/psycopg v3 persistence adapter and versioned schema migrations.
-            - Added PostgreSQL transaction row locks and SQLite-to-PostgreSQL transfer utility.
-            - CI validates SQLite and PostgreSQL 17 integration suites.
+            - Persistent server-side web sessions with HttpOnly cookies and session revocation.
+            - Double-submit CSRF enforcement for cookie-authenticated POST requests; Bearer API compatibility retained.
+            - Web and admin clients use same-origin cookie sessions instead of localStorage tokens.
+            - Added /ready database connectivity probe and HTTP integration coverage.
+            - TOTP and provider-neutral email token primitives are included; persisted admin MFA challenge and email token lifecycle are deferred to v0.8.0.
 
             ## Downloads
-            - `GlobalStockSimulator_v0.6.0_Source.zip`: exact source snapshot for this tag.
-            - `GlobalStockSimulator_v0.6.0_android-debug.apk`: unsigned/debug Android build for testing only.
+            - `GlobalStockSimulator_v0.7.0_Source.zip`: exact source snapshot for this tag.
+            - `GlobalStockSimulator_v0.7.0_android-debug.apk`: unsigned/debug Android build for testing only.
             - `SHA256SUMS.txt`: asset checksums.
 
             GitHub also provides the automatic source-code ZIP and tar.gz archives for this tag.
 
             ## Production status
-            This is a development milestone, not a production deployment. No public hosting has been provisioned. Licensed market/news feeds, distributed rate limiting, hardened sessions, email verification/password recovery, privileged-account MFA, Supabase staging acceptance, backups/restore and monitoring remain outstanding.
+            This is a development milestone, not a production deployment. No public hosting has been provisioned. Licensed market/news feeds, distributed rate limiting, persisted privileged-account MFA, persisted email verification/password recovery, managed-database restore drills and monitoring remain outstanding. The Android APK is unsigned/debug-only.
           files: |
-            dist/GlobalStockSimulator_v0.6.0_Source.zip
-            dist/GlobalStockSimulator_v0.6.0_android-debug.apk
+            dist/GlobalStockSimulator_v0.7.0_Source.zip
+            dist/GlobalStockSimulator_v0.7.0_android-debug.apk
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true
