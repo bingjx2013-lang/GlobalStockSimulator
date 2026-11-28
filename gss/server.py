@@ -203,13 +203,13 @@ class Handler(BaseHTTPRequestHandler):
     try:u=DB.register(email,ph)
     except Exception:return send(self,409,{'error':'Email already registered'})
     self.send_response(201); self.send_header('Content-Type','application/json; charset=utf-8'); self._cookie_session(u['id'])
-    raw=json.dumps({'user':u,'account':DB.account(u['id']),'token_type':'Cookie'},ensure_ascii=False).encode()
+    raw=json.dumps({'user':u,'account':DB.account(u['id']),'access_token':issue_token(u['id'],u['role'],SECRET,TTL),'token_type':'Bearer+Cookie'},ensure_ascii=False).encode()
     self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw); return
    if p=='/auth/login':
     u=DB.by_email(str(d.get('email','')))
     if not u or u['status']!='active' or not verify_password(str(d.get('password','')),u['password_hash']):return send(self,401,{'error':'Invalid credentials'})
     self.send_response(200); self.send_header('Content-Type','application/json; charset=utf-8'); self._cookie_session(u['id'])
-    raw=json.dumps({'user':DB.user(u['id']),'token_type':'Cookie'},ensure_ascii=False).encode()
+    raw=json.dumps({'user':DB.user(u['id']),'access_token':issue_token(u['id'],u['role'],SECRET,TTL),'token_type':'Bearer+Cookie'},ensure_ascii=False).encode()
     self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw); return
    if p=='/admin/users/role':
     actor=self.require('owner'); uid=int(d.get('user_id',0)); role=str(d.get('role',''))
