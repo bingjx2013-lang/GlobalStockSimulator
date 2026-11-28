@@ -134,6 +134,7 @@ class Handler(BaseHTTPRequestHandler):
     q=parse_qs(urlparse(self.path).query)
     with DB.connect() as c:
      rows=[dict(x) for x in c.execute('SELECT mc.*,i.symbol,i.exchange_code FROM market_candles mc JOIN instruments i ON i.id=mc.instrument_id WHERE i.symbol=? AND mc.interval=? ORDER BY mc.candle_time DESC LIMIT 500',(q.get('symbol',[''])[0].upper(),q.get('interval',['1d'])[0]))]
+    rows.reverse()
     if not rows:
      instrument=instruments(DB,q.get('symbol',[''])[0],limit=1)
      if instrument: rows=yahoo_candles(instrument[0]['symbol'],instrument[0]['exchange_code'],q.get('interval',['1d'])[0])
