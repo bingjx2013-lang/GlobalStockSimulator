@@ -25,12 +25,7 @@ SERIAL_TABLES = {
 
 
 def migrate_sqlite_to_postgres(sqlite_path, target):
-    """Copy all known rows and IDs into a fresh PostgreSQL schema.
-
-    The target may contain only the default settings/trading-settings seed rows
-    created during adapter initialization. Any other existing data aborts the
-    operation; this command never merges into a live database.
-    """
+    """Copy all known rows and IDs into a fresh PostgreSQL schema atomically."""
     if not target.is_postgres:
         raise RuntimeError("Target Database must use GSS_DATABASE_URL (PostgreSQL)")
     source_path = Path(sqlite_path)
@@ -48,7 +43,7 @@ def migrate_sqlite_to_postgres(sqlite_path, target):
         if "users" not in known_source_tables:
             raise RuntimeError("Source SQLite database has no users table")
 
-        # Build the destination schema without adding market catalogue fixtures.
+        # Create schema objects without seeding a second market catalogue.
         with target.connect() as destination:
             destination.executescript(MARKET_SCHEMA)
             destination.executescript(TRADING_SCHEMA)
@@ -58,12 +53,14 @@ def migrate_sqlite_to_postgres(sqlite_path, target):
                 "version TEXT PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)"
             )
 
+        copied = {}
+        # A single destination transaction prevents a half-imported live database.
         with target.connect() as destination:
             for table in TABLES:
                 if table not in known_source_tables or table in SEEDED_TABLES:
                     continue
-                count = destination.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
-                if count:
+                existing = destination.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+                if existing:
                     raise RuntimeError(
                         f"Target table '{table}' is not empty; refusing to merge or overwrite data"
                     )
@@ -73,37 +70,34 @@ def migrate_sqlite_to_postgres(sqlite_path, target):
             if migration_count:
                 raise RuntimeError("Target already has schema migration history; use a fresh database")
 
-        copied = {}
-        for table in TABLES:
-            if table not in known_source_tables:
+            for table in TABLES:
+                if table not in known_source_tables:
+                    copied[table] = 0
+                    continue
+                columns = [row["name"] for row in source.execute(f"PRAGMA table_info({table})")]
+                if not columns:
+                    copied[table] = 0
+                    continue
+                column_sql = ",".join(columns)
+                placeholders = ",".join("?" for _ in columns)
+                if table == "settings":
+                    suffix = " ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by,updated_at=excluded.updated_at"
+                elif table == "trading_settings":
+                    suffix = " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+                else:
+                    suffix = ""
+                insert_sql = f"INSERT INTO {table}({column_sql}) VALUES({placeholders}){suffix}"
+                order_sql = " ORDER BY id" if "id" in columns else ""
+                cursor = source.execute(f"SELECT * FROM {table}{order_sql}")
                 copied[table] = 0
-                continue
-            columns = [row["name"] for row in source.execute(f"PRAGMA table_info({table})")]
-            if not columns:
-                copied[table] = 0
-                continue
-            column_sql = ",".join(columns)
-            placeholders = ",".join("?" for _ in columns)
-            if table == "settings":
-                suffix = " ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_by=excluded.updated_by,updated_at=excluded.updated_at"
-            elif table == "trading_settings":
-                suffix = " ON CONFLICT(key) DO UPDATE SET value=excluded.value"
-            else:
-                suffix = ""
-            insert_sql = f"INSERT INTO {table}({column_sql}) VALUES({placeholders}){suffix}"
-            order_sql = " ORDER BY id" if "id" in columns else ""
-            cursor = source.execute(f"SELECT * FROM {table}{order_sql}")
-            copied[table] = 0
-            while True:
-                batch = cursor.fetchmany(500)
-                if not batch:
-                    break
-                values = [tuple(row[column] for column in columns) for row in batch]
-                with target.connect() as destination:
+                while True:
+                    batch = cursor.fetchmany(500)
+                    if not batch:
+                        break
+                    values = [tuple(row[column] for column in columns) for row in batch]
                     destination.executemany(insert_sql, values)
-                copied[table] += len(values)
+                    copied[table] += len(values)
 
-        with target.connect() as destination:
             for table in SERIAL_TABLES.intersection(known_source_tables):
                 destination.execute(
                     "SELECT setval(pg_get_serial_sequence(%s, 'id'), "
@@ -117,8 +111,8 @@ def migrate_sqlite_to_postgres(sqlite_path, target):
                     (version,),
                 )
 
-        # Count validation after commit. Settings tables may include the adapter's
-        # defaults when the source version did not yet contain those keys.
+        # Count validation after the transaction commits. Seeded key-value tables
+        # may retain an adapter default absent from an older SQLite source.
         for table, expected in copied.items():
             if table not in known_source_tables:
                 continue
