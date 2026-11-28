@@ -26,7 +26,9 @@ def submit_order(db, user_id, symbol, side, quantity, order_type='market', limit
         limit = Decimal(str(limit_price))
     with db.connect() as c:
         c.execute('BEGIN IMMEDIATE')
-        account_sql='SELECT * FROM virtual_accounts WHERE user_id=?'\n        if db.is_postgres: account_sql += ' FOR UPDATE'\n        acct=c.execute(account_sql,(user_id,)).fetchone()
+        account_sql='SELECT * FROM virtual_accounts WHERE user_id=?'
+        if db.is_postgres: account_sql += ' FOR UPDATE'
+        acct=c.execute(account_sql,(user_id,)).fetchone()
         inst=c.execute('SELECT * FROM instruments WHERE symbol=? AND is_active=1 ORDER BY id LIMIT 1',(symbol.upper(),)).fetchone()
         if not acct: raise LookupError('Account not found')
         if not inst: raise LookupError('Instrument not found')
@@ -45,7 +47,9 @@ def submit_order(db, user_id, symbol, side, quantity, order_type='market', limit
         if acct['currency'] != inst['currency']:
             raise ValueError('Cross-currency trading is disabled until licensed FX rates are available')
         gross=_minor(price*quantity); fee=(gross*fee_bps+9999)//10000
-        position_sql='SELECT * FROM positions WHERE account_id=? AND instrument_id=?'\n        if db.is_postgres: position_sql += ' FOR UPDATE'\n        pos=c.execute(position_sql,(acct['id'],inst['id'])).fetchone()
+        position_sql='SELECT * FROM positions WHERE account_id=? AND instrument_id=?'
+        if db.is_postgres: position_sql += ' FOR UPDATE'
+        pos=c.execute(position_sql,(acct['id'],inst['id'])).fetchone()
         realized=0
         if side=='buy':
             total=gross+fee
@@ -71,7 +75,10 @@ def submit_order(db, user_id, symbol, side, quantity, order_type='market', limit
         return {'order_id':oid,'status':'filled','filled_quantity':quantity,'fill_price':str(price),'gross_minor':gross,'fee_minor':fee,'realized_pnl_minor':realized,'currency':inst['currency'],'data_status':q['data_status'],'source':q['source']}
 def cancel_order(db,user_id,order_id):
     with db.connect() as c:
-        c.execute('BEGIN IMMEDIATE')\n        order_sql='SELECT * FROM orders WHERE id=? AND user_id=?'\n        if db.is_postgres: order_sql += ' FOR UPDATE'\n        r=c.execute(order_sql,(order_id,user_id)).fetchone()
+        c.execute('BEGIN IMMEDIATE')
+        order_sql='SELECT * FROM orders WHERE id=? AND user_id=?'
+        if db.is_postgres: order_sql += ' FOR UPDATE'
+        r=c.execute(order_sql,(order_id,user_id)).fetchone()
         if not r: raise LookupError('Order not found')
         if r['status']!='open': raise ValueError('Only open orders can be cancelled')
         c.execute("UPDATE orders SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=?",(order_id,))
