@@ -24,3 +24,7 @@ android/local.properties
 # Editors / OS
 .idea/
 .DS_Store
+
+# Local deployment secrets
+.render_owner_password
+*.secret

@@ -5,7 +5,9 @@ Runnable development backend for public registration, role-based administration,
 See `docs/SECURITY_OPERATIONS_V0.7.md`. Cookie sessions, CSRF enforcement and `/ready` are integrated; persisted MFA/email workflows, shared rate limiting and staging acceptance remain outstanding.
 
 ## Public deployment
-See `docs/DEPLOYMENT_RENDER.md` for a free Render web service plus PostgreSQL blueprint (`render.yaml`). Do not expose a local development server directly to the public internet.
+Live demo: <https://global-stock-simulator.onrender.com>
+
+See `docs/DEPLOYMENT_RENDER.md` for a free Render web service plus PostgreSQL blueprint (`render.yaml`). The free Render database expires after 30 days; use Supabase or a paid database for durability. Do not expose a local development server directly to the public internet.
 
 ## Run locally
 Set `GSS_OWNER_EMAIL`, `GSS_OWNER_PASSWORD` (at least 12 characters) and a strong `GSS_TOKEN_SECRET`, then run `python -m gss.server`. Default URL: `http://127.0.0.1:8080`. Set `GSS_HOST`, `GSS_PORT`, `GSS_DB` as needed. Do not expose this development server directly to the public internet.
