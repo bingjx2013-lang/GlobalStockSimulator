@@ -1,4 +1,4 @@
-# Global Stock Simulator v0.6.0 — PostgreSQL persistence candidate
+# Global Stock Simulator v0.7.0 — Cookie session & operations candidate
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
 ## v0.7.0 security operations candidate\nSee `docs/SECURITY_OPERATIONS_V0.7.md`. Security helpers and backup tooling are provided, but this candidate is not production-ready: session-cookie enforcement, persisted MFA/email workflows, readiness checks and shared rate limiting still require integration and staging acceptance.\n\n## Run locally
@@ -35,7 +35,7 @@ API reference: `docs/API.md`; phase details: `docs/PHASE3.md`; architecture and 
 - Open `/` for the responsive Web client; `/admin-ui` for the management console.
 - Android WebView shell project is in `android/`; open that folder in Android Studio and build locally. No prebuilt APK is included.
 - Owner role can grant/revoke `owner`, `super_admin`, `admin`, and `user` roles. The service prevents demoting or suspending the last active owner and writes role/status changes to `admin_audit`.
-- Public users register and authenticate through the existing API; clients store bearer tokens in browser local storage. This is a development baseline, not production-grade token storage.
+- Public users register and authenticate through the existing API; Web clients use HttpOnly cookie sessions; external API clients may continue using Bearer tokens. The cookie session includes CSRF protection for POST requests.
 
 ## Phase 4 news center
 See `docs/PHASE4.md` for API and moderation details. The news module is provider-neutral and currently accepts attributed admin-entered drafts; it does not scrape websites or claim a live news feed.
