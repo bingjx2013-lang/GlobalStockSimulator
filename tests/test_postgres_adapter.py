@@ -114,7 +114,7 @@ class PostgreSQLStackIntegrationTests(unittest.TestCase):
             ))
             with tempfile.TemporaryDirectory() as tmp:
                 sqlite_path = Path(tmp) / "legacy.sqlite3"
-                source = Database(path=str(sqlite_path))
+                source = Database(path=str(sqlite_path), database_url='')
                 migrate(source)
                 email = "transfer-" + uuid.uuid4().hex + "@example.invalid"
                 user = source.register(email, "legacy-password-hash")
