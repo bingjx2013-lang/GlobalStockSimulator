@@ -102,8 +102,9 @@ class _PostgresConnection:
 
 
 class Database:
-    def __init__(self, path=None):
-        self.database_url = os.getenv("GSS_DATABASE_URL", "").strip()
+    def __init__(self, path=None, database_url=None):
+        raw_database_url = os.getenv("GSS_DATABASE_URL", "") if database_url is None else database_url
+        self.database_url = str(raw_database_url).strip()
         self.is_postgres = bool(self.database_url)
         if self.is_postgres:
             try:
