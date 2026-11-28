@@ -16,4 +16,12 @@ class ProviderParsingTests(unittest.TestCase):
         self.assertEqual(rows[0]["data_status"],"delayed")
         self.assertEqual(rows[0]["close"],100)
 
+    @patch("gss.providers._get", return_value=b'<?xml version="1.0"?><rss><channel><item><title>Market story</title><link>https://example.invalid/story</link><pubDate>Sat, 28 Nov 2026 09:00:00 GMT</pubDate></item></channel></rss>')
+    def test_rss_keeps_original_source_link_and_delayed_label(self, _):
+        items=providers._parse_rss("Example RSS","https://example.invalid/feed")
+        self.assertEqual(items[0]["canonical_url"],"https://example.invalid/story")
+        self.assertEqual(items[0]["source"],"Example RSS")
+        self.assertEqual(items[0]["data_status"],"delayed")
+        self.assertIn("observed_at",items[0])
+
 if __name__=="__main__": unittest.main()
