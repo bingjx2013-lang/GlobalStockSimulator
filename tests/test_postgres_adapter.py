@@ -2,7 +2,12 @@
 import os
 import unittest
 import uuid
+import tempfile
+from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from concurrent.futures import ThreadPoolExecutor
+
+import psycopg
 
 from gss.database import Database, _PostgresConnection
 from gss.marketdata import init_market_db, ingest_demo
@@ -93,6 +98,68 @@ class PostgreSQLStackIntegrationTests(unittest.TestCase):
         )
         published = moderate_article(self.db, article["id"], "published", user_id, verify_source=True)
         self.assertEqual(published["status"], "published")
+
+    def test_sqlite_data_transfer_into_isolated_postgres_schema(self):
+        schema = "gss_migration_" + uuid.uuid4().hex[:12]
+        base_url = os.environ["GSS_DATABASE_URL"]
+        with psycopg.connect(base_url, autocommit=True) as admin:
+            admin.execute(f'CREATE SCHEMA "{schema}"')
+        try:
+            parts = urlsplit(base_url)
+            query = dict(parse_qsl(parts.query, keep_blank_values=True))
+            query["options"] = f"-c search_path={schema}"
+            isolated_url = urlunsplit((
+                parts.scheme, parts.netloc, parts.path,
+                urlencode(query), parts.fragment,
+            ))
+            with tempfile.TemporaryDirectory() as tmp:
+                sqlite_path = Path(tmp) / "legacy.sqlite3"
+                source = Database(path=str(sqlite_path))
+                migrate(source)
+                email = "transfer-" + uuid.uuid4().hex + "@example.invalid"
+                user = source.register(email, "legacy-password-hash")
+                ingest_demo(source)
+                submit_order(source, user["id"], "000001", "buy", 1, allow_demo=True)
+                news_source = create_source(
+                    source, "Legacy public source", "https://example.invalid/",
+                    license_status="public_domain",
+                )
+                set_source_status(source, news_source["id"], True)
+                article = create_article(
+                    source,
+                    {"source_id": news_source["id"], "title": "Legacy article",
+                     "canonical_url": "https://example.invalid/" + uuid.uuid4().hex},
+                    user["id"],
+                )
+                moderate_article(source, article["id"], "published", user["id"], verify_source=True)
+
+                target = Database(database_url=isolated_url)
+                copied = migrate_sqlite_to_postgres(sqlite_path, target)
+                self.assertEqual(copied["users"], 1)
+                self.assertEqual(target.user(user["id"])["email"], email)
+                self.assertEqual(
+                    target.account(user["id"])["cash_minor"],
+                    source.account(user["id"])["cash_minor"],
+                )
+                self.assertEqual(len(portfolio(target, user["id"])["positions"]), 1)
+                with target.connect() as connection:
+                    versions = connection.execute(
+                        "SELECT COUNT(*) FROM schema_migrations"
+                    ).fetchone()[0]
+                    article_count = connection.execute(
+                        "SELECT COUNT(*) FROM news_articles WHERE status='published'"
+                    ).fetchone()[0]
+                self.assertEqual(versions, 4)
+                self.assertEqual(article_count, 1)
+
+                next_user = target.register(
+                    "after-transfer-" + uuid.uuid4().hex + "@example.invalid",
+                    "another-password-hash",
+                )
+                self.assertGreater(next_user["id"], user["id"])
+        finally:
+            with psycopg.connect(base_url, autocommit=True) as admin:
+                admin.execute(f'DROP SCHEMA IF EXISTS "{schema}" CASCADE')
 
 
 if __name__ == "__main__":
