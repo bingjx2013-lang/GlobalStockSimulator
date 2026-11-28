@@ -1,1 +1,33 @@
-# GlobalStockSimulator
+# Global Stock Simulator v0.5.0 — Phase 5
+Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+; standard library only.
+
+## Run locally
+Set `GSS_OWNER_EMAIL`, `GSS_OWNER_PASSWORD` (at least 12 characters) and a strong `GSS_TOKEN_SECRET`, then run `python -m gss.server`. Default URL: `http://127.0.0.1:8080`. Set `GSS_HOST`, `GSS_PORT`, `GSS_DB` as needed. Do not expose this development server directly to the public internet.
+
+Default new-user capital is `GSS_DEFAULT_CAPITAL_MINOR=100000000` (CNY fen = ¥1,000,000.00). This is virtual money only. Changing the default affects future accounts, not existing accounts.
+
+## Tests
+`python -m unittest discover -s tests -v`
+
+## Phase 3 trading scope
+- Market and limit orders; order list and cancellation.
+- Immediate fills only when a current quote crosses; open limit orders are stored but are not automatically matched on future quote ticks yet.
+- Positions, cash ledger, fees (default 10 bps), trade history and realized P/L on sells.
+- Public trading API rejects `demo` and other untrusted quote statuses. The internal test suite can explicitly opt into demo fixtures.
+- Cross-currency trading and portfolio consolidation are disabled until licensed FX rates are available. Current portfolio market value/unrealized P&L are only calculated for CNY-denominated holdings.
+
+## Important limitations
+No licensed market-data provider is connected. Demo fixture quotes are synthetic and must never be represented as live prices. The instrument catalogue is only a starter sample. No continuous limit-order matching, market-hours/holiday calendar, corporate actions, short selling, margin, derivatives, WebSocket feed, licensed market/news provider or production deployment is included.
+
+API reference: `docs/API.md`; phase details: `docs/PHASE3.md`; architecture and production gates: `docs/ARCHITECTURE.md`.
+
+## Phase 5 clients and administration
+- Open `/` for the responsive Web client; `/admin-ui` for the management console.
+- Android WebView shell project is in `android/`; open that folder in Android Studio and build locally. No prebuilt APK is included.
+- Owner role can grant/revoke `owner`, `super_admin`, `admin`, and `user` roles. The service prevents demoting or suspending the last active owner and writes role/status changes to `admin_audit`.
+- Public users register and authenticate through the existing API; clients store bearer tokens in browser local storage. This is a development baseline, not production-grade token storage.
+
+## Phase 4 news center
+See `docs/PHASE4.md` for API and moderation details. The news module is provider-neutral and currently accepts attributed admin-entered drafts; it does not scrape websites or claim a live news feed.
+
+Phase 5 details: `docs/PHASE5.md`. Web client: `/`; administration console: `/admin-ui`; Android Studio project: `android/`.

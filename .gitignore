@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.env
+
+# Local database / runtime data
+data/
+*.sqlite3
+*.sqlite3-journal
+
+# Android / Gradle
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+*.apk
+*.aab
+
+# Signing material
+*.jks
+*.keystore
+
+# Editors / OS
+.idea/
+.DS_Store

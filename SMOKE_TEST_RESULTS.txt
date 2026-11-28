@@ -1,0 +1,10 @@
+Global Stock Simulator v0.5.0 — HTTP SMOKE RESULTS
+==================================================
+GET /health: HTTP 200; version 0.5.0; licensed_feed_connected=false
+GET /: HTTP 200; responsive Web client HTML
+GET /admin-ui: HTTP 200; management console HTML
+GET /assets/app.css: HTTP 200
+GET /assets/app.js: HTTP 200
+GET /assets/admin.js: HTTP 200
+API auth and owner-multi integration: passed in test_phase5.py
+GET /assets/admin.js: HTTP 200

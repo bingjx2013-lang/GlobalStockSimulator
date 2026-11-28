@@ -1,0 +1,187 @@
+import json, os, re, mimetypes
+from pathlib import Path
+from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+from urllib.parse import urlparse
+from .database import Database
+from .security import hash_password,verify_password,issue_token,read_token
+from .marketdata import init_market_db, instruments, ingest_demo, latest, quote, sources
+from .trading import init_trading, submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
+from .news import init_news, create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
+DB=Database(); init_market_db(DB); init_trading(DB); init_news(DB); SECRET=os.getenv('GSS_TOKEN_SECRET','INSECURE-LOCAL-DEV-ONLY-CHANGE-ME'); TTL=int(os.getenv('GSS_TOKEN_TTL_SECONDS','86400'))
+RANK={'user':1,'admin':2,'super_admin':3,'owner':4}
+WEB_ROOT=Path(__file__).resolve().parent.parent/'web'
+def send(h,status,obj):
+ raw=json.dumps(obj,ensure_ascii=False).encode(); h.send_response(status); h.send_header('Content-Type','application/json; charset=utf-8'); h.send_header('Content-Length',str(len(raw))); h.send_header('Access-Control-Allow-Origin','*'); h.send_header('Access-Control-Allow-Headers','Authorization, Content-Type'); h.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS'); h.end_headers(); h.wfile.write(raw)
+class Handler(BaseHTTPRequestHandler):
+ def log_message(self,fmt,*args): print('[GSS]',fmt%args)
+ def do_OPTIONS(self):send(self,204,{})
+ def body(self):
+  n=int(self.headers.get('Content-Length','0'))
+  if n>1000000:raise ValueError('Body too large')
+  return json.loads(self.rfile.read(n) or b'{}')
+ def current(self):
+  h=self.headers.get('Authorization','')
+  if not h.startswith('Bearer '):return None
+  claim=read_token(h[7:],SECRET); u=DB.user(int(claim['sub'])) if claim else None
+  return u if u and u['status']=='active' else None
+ def require(self,role='user'):
+  u=self.current()
+  if not u:raise PermissionError('Authentication required')
+  if RANK[u['role']]<RANK[role]:raise PermissionError('Insufficient role')
+  return u
+ def do_GET(self):
+  try:
+   p=urlparse(self.path).path
+   if p in ('/','/app','/admin-ui') or p.startswith('/assets/'):
+    rel='admin.html' if p=='/admin-ui' else ('index.html' if p in ('/','/app') else p.lstrip('/'))
+    target=(WEB_ROOT/rel).resolve()
+    root=WEB_ROOT.resolve()
+    if root not in target.parents or not target.is_file(): return send(self,404,{'error':'Static file not found'})
+    raw=target.read_bytes(); self.send_response(200); self.send_header('Content-Type',mimetypes.guess_type(str(target))[0] or 'application/octet-stream'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-cache'); self.end_headers(); self.wfile.write(raw); return
+   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.5.0','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
+   if p=='/markets/exchanges':
+    with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM exchanges ORDER BY code')]
+    return send(self,200,{'items':rows})
+   if p=='/markets/instruments':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    return send(self,200,{'items':instruments(DB,q.get('q',[None])[0],q.get('exchange',[None])[0],q.get('limit',[100])[0]),'complete_universe':False})
+   if p=='/markets/quotes':return send(self,200,{'items':latest(DB),'licensed_live_feed_connected':False})
+   if p.startswith('/markets/quote/'):
+    item=quote(DB,p.rsplit('/',1)[-1])
+    return send(self,200,{'quote':item} if item else {'error':'Quote not found'},200 if item else 404)
+   if p=='/markets/candles':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    with DB.connect() as c:
+     rows=[dict(x) for x in c.execute('SELECT mc.*,i.symbol,i.exchange_code FROM market_candles mc JOIN instruments i ON i.id=mc.instrument_id WHERE i.symbol=? AND mc.interval=? ORDER BY mc.candle_time DESC LIMIT 500',(q.get('symbol',[''])[0].upper(),q.get('interval',['1d'])[0]))]
+    return send(self,200,{'items':rows,'note':'No provider ingestion configured'})
+   if p=='/markets/fx':
+    with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM fx_rates ORDER BY id DESC LIMIT 100')]
+    return send(self,200,{'items':rows,'note':'No FX feed configured; no synthetic rates are created'})
+   if p=='/markets/providers':return send(self,200,{'items':sources(DB),'licensed_provider_configured':False})
+   if p=='/news/articles':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    items=get_articles(DB,'published',q.get('symbol',[None])[0],q.get('category',[None])[0],q.get('article_type',[None])[0],q.get('q',[None])[0],q.get('limit',[50])[0],True)
+    return send(self,200,{'items':items,'live_provider_connected':False,'note':'Only reviewed, attributed articles are shown; no live news provider is connected'})
+   if p.startswith('/news/article/'):
+    item=get_article(DB,int(p.rsplit('/',1)[-1]))
+    return send(self,200 if item else 404,{'article':item} if item else {'error':'Article not found'})
+   if p in ['/admin/news/articles','/admin/news/sources']:
+    self.require('admin')
+    if p.endswith('/sources'): return send(self,200,{'items':list_sources(DB)})
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query); status=q.get('status',['draft'])[0]
+    if status not in ('draft','published','rejected','archived'): return send(self,400,{'error':'Invalid status'})
+    return send(self,200,{'items':get_articles(DB,status,limit=q.get('limit',[100])[0],include_source=True)})
+   if p in ['/me','/account','/ledger','/trading/orders','/trading/portfolio','/trading/trades']:
+    u=self.require()
+    if p=='/me':return send(self,200,{'user':u,'account':DB.account(u['id'])})
+    if p=='/account':return send(self,200,{'account':DB.account(u['id'])})
+    if p=='/ledger':return send(self,200,{'items':DB.ledger(u['id'])})
+    if p=='/trading/orders':return send(self,200,{'items':orders(DB,u['id'])})
+    if p=='/trading/portfolio':return send(self,200,portfolio(DB,u['id']))
+    if p=='/trading/trades':return send(self,200,{'items':trade_history(DB,u['id'])})
+   if p=='/admin/marketdata/demo-ingest':
+    self.require('owner')
+    return send(self,200,{'inserted_quotes':ingest_demo(DB),'data_status':'demo','warning':'Synthetic fixtures only; not real market prices'})
+   if p=='/admin/marketdata/providers':
+    self.require('owner');return send(self,200,{'items':sources(DB)})
+   if p=='/admin/config/capital':
+    self.require('owner');return send(self,200,{'default_capital_minor':DB.default_capital(),'currency':'CNY'})
+   if p=='/admin/trading/config':
+    self.require('owner')
+    with DB.connect() as c: fee=int(c.execute("SELECT value FROM trading_settings WHERE key='fee_bps'").fetchone()[0])
+    return send(self,200,{'fee_bps':fee,'fee_percent':fee/100,'cross_currency_enabled':False,'demo_matching_enabled':False})
+   if p=='/admin/users':
+    self.require('admin')
+    with DB.connect() as c:rows=[dict(x) for x in c.execute('SELECT id,email,role,status,created_at FROM users ORDER BY id DESC LIMIT 500')]
+    return send(self,200,{'items':rows,'owner_multi':True})
+   if p=='/admin/owners':
+    self.require('owner')
+    with DB.connect() as c: rows=[dict(x) for x in c.execute("SELECT id,email,status,created_at FROM users WHERE role='owner' ORDER BY id")]
+    return send(self,200,{'items':rows})
+   if p=='/admin/audit':
+    self.require('owner')
+    with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM admin_audit ORDER BY id DESC LIMIT 200')]
+    return send(self,200,{'items':rows})
+   return send(self,404,{'error':'Not found'})
+  except PermissionError as e:return send(self,401 if 'Authentication required' in str(e) else 403,{'error':str(e)})
+  except Exception as e:return send(self,400,{'error':str(e)})
+ def do_POST(self):
+  try:
+   p=urlparse(self.path).path; d=self.body()
+   if p=='/auth/register':
+    email=str(d.get('email','')).strip().lower(); pw=str(d.get('password',''))
+    if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email):return send(self,400,{'error':'Valid email required'})
+    ph=hash_password(pw)
+    try:u=DB.register(email,ph)
+    except Exception:return send(self,409,{'error':'Email already registered'})
+    return send(self,201,{'user':u,'account':DB.account(u['id']),'access_token':issue_token(u['id'],u['role'],SECRET,TTL),'token_type':'Bearer'})
+   if p=='/auth/login':
+    u=DB.by_email(str(d.get('email','')))
+    if not u or u['status']!='active' or not verify_password(str(d.get('password','')),u['password_hash']):return send(self,401,{'error':'Invalid credentials'})
+    return send(self,200,{'user':DB.user(u['id']),'access_token':issue_token(u['id'],u['role'],SECRET,TTL),'token_type':'Bearer'})
+   if p=='/admin/users/role':
+    actor=self.require('owner'); uid=int(d.get('user_id',0)); role=str(d.get('role',''))
+    if role not in RANK: return send(self,400,{'error':'Invalid role'})
+    with DB.connect() as c:
+     c.execute('BEGIN IMMEDIATE'); target=c.execute('SELECT id,role FROM users WHERE id=?',(uid,)).fetchone()
+     if not target: raise LookupError('User not found')
+     if target['role']=='owner' and role!='owner' and c.execute("SELECT COUNT(*) FROM users WHERE role='owner' AND status='active'").fetchone()[0]<=1: raise ValueError('Cannot demote the last active owner')
+     if uid==actor['id'] and role!='owner': raise ValueError('Owner cannot remove their own owner role')
+     c.execute('UPDATE users SET role=? WHERE id=?',(role,uid)); c.execute('INSERT INTO admin_audit(actor_user_id,action,target_user_id,details) VALUES(?,?,?,?)',(actor['id'],'USER_ROLE_CHANGED',uid,json.dumps({'from':target['role'],'to':role})))
+     row=c.execute('SELECT id,email,role,status FROM users WHERE id=?',(uid,)).fetchone()
+    return send(self,200,{'user':dict(row)})
+   if p=='/admin/users/status':
+    actor=self.require('admin'); uid=int(d.get('user_id',0)); status=str(d.get('status',''))
+    if status not in ('active','suspended'): return send(self,400,{'error':'Invalid status'})
+    with DB.connect() as c:
+     c.execute('BEGIN IMMEDIATE'); target=c.execute('SELECT id,role,status FROM users WHERE id=?',(uid,)).fetchone()
+     if not target: raise LookupError('User not found')
+     if target['role']!='user' and actor['role']!='owner': raise PermissionError('Only owner can manage privileged accounts')
+     if uid==actor['id'] and status!='active': raise ValueError('Cannot suspend your own account')
+     if target['role']=='owner' and status!='active' and c.execute("SELECT COUNT(*) FROM users WHERE role='owner' AND status='active'").fetchone()[0]<=1: raise ValueError('Cannot suspend the last active owner')
+     c.execute('UPDATE users SET status=? WHERE id=?',(status,uid)); c.execute('INSERT INTO admin_audit(actor_user_id,action,target_user_id,details) VALUES(?,?,?,?)',(actor['id'],'USER_STATUS_CHANGED',uid,json.dumps({'from':target['status'],'to':status})))
+     row=c.execute('SELECT id,email,role,status FROM users WHERE id=?',(uid,)).fetchone()
+    return send(self,200,{'user':dict(row)})
+   if p=='/admin/news/sources':
+    actor=self.require('admin'); item=create_source(DB,d.get('name'),d.get('homepage_url'),d.get('license_status','unverified'),d.get('notes',''))
+    return send(self,201,{'source':item})
+   if p=='/admin/news/sources/status':
+    actor=self.require('admin'); item=set_source_status(DB,int(d.get('source_id',0)),d.get('active',False),d.get('license_status'))
+    return send(self,200,{'source':item})
+   if p=='/admin/news/articles':
+    actor=self.require('admin'); item=create_article(DB,d,actor['id'])
+    return send(self,201,{'article':item,'note':'Draft only; publication requires cleared source license and explicit verification'})
+   if p=='/admin/news/articles/moderate':
+    actor=self.require('admin'); item=moderate_article(DB,int(d.get('article_id',0)),d.get('status'),actor['id'],bool(d.get('verify_source',False)))
+    return send(self,200,{'article':item})
+   if p=='/admin/trading/config':
+    actor=self.require('owner'); fee=d.get('fee_bps')
+    set_fee_bps(DB,fee); return send(self,200,{'fee_bps':fee,'fee_percent':fee/100})
+   if p=='/trading/orders':
+    u=self.require(); result=submit_order(DB,u['id'],str(d.get('symbol','')),d.get('side'),d.get('quantity'),d.get('order_type','market'),d.get('limit_price'))
+    return send(self,201,result)
+   if p=='/admin/config/capital':
+    actor=self.require('owner'); amount=d.get('amount_minor')
+    if not isinstance(amount,int) or isinstance(amount,bool) or amount<=0:return send(self,400,{'error':'amount_minor must be positive integer CNY fen'})
+    DB.set_default(amount,actor['id']);return send(self,200,{'default_capital_minor':amount,'currency':'CNY','existing_accounts_affected':False})
+   if p=='/admin/users/adjust-cash':
+    actor=self.require('admin'); amount=d.get('amount_minor'); reason=str(d.get('reason','')).strip()
+    if not isinstance(amount,int) or isinstance(amount,bool) or not reason:return send(self,400,{'error':'amount_minor and reason required'})
+    if amount>0 and actor['role']!='owner':return send(self,403,{'error':'Only owner may issue positive funding'})
+    bal=DB.adjust(int(d.get('user_id',0)),amount,actor['id'],reason);return send(self,200,{'cash_minor':bal,'currency':'CNY'})
+   if p=='/trading/orders/cancel':
+    u=self.require(); return send(self,200,cancel_order(DB,u['id'],int(d.get('order_id',0))))
+   return send(self,404,{'error':'Not found'})
+  except PermissionError as e:return send(self,401 if 'Authentication required' in str(e) else 403,{'error':str(e)})
+  except ValueError as e:return send(self,400,{'error':str(e)})
+  except LookupError as e:return send(self,404,{'error':str(e)})
+  except Exception as e:return send(self,400,{'error':str(e)})
+def main():
+ pw=os.getenv('GSS_OWNER_PASSWORD'); DB.bootstrap_owner(os.getenv('GSS_OWNER_EMAIL'),hash_password(pw) if pw else None)
+ host=os.getenv('GSS_HOST','127.0.0.1');port=int(os.getenv('GSS_PORT','8080'));print(f'Global Stock Simulator v0.5.0 on http://{host}:{port}')
+ ThreadingHTTPServer((host,port),Handler).serve_forever()
+if __name__=='__main__':main()

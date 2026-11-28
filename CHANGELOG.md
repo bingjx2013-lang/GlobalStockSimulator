@@ -1,0 +1,34 @@
+# Changelog
+## v0.3.0 — Phase 3 paper trading engine
+- Added atomic cash-equity market/limit order submission and order ownership checks.
+- Added positions, trade executions, fee accounting, realized P/L on sells, cash ledger entries and portfolio/order/trade APIs.
+- Fixed SQLite connection lifecycle to commit/rollback and close connections reliably.
+- Added owner-configurable commission in basis points (default 10 bps = 0.10%).
+- Normal matching rejects demo/untrusted quotes; explicit test-only flag exists only in the internal service function and is not exposed through public API.
+- Cross-currency trading remains disabled until licensed FX rates are connected.
+- Limit orders can rest and be cancelled; continuous matching on subsequent quote ticks is not yet implemented.
+
+## v0.2.0 — Phase 2 global market data foundation
+- Added 10 exchange references and a starter instrument catalogue.
+- Added quote, candle, FX and provider tables.
+- Added market read APIs and owner-only labelled demo ingestion.
+- Licensed live feeds, full global security master and WebSocket streaming remain pending provider selection and entitlements.
+
+## v0.1.0
+- Initial runnable API foundation, public registration/login, role hierarchy, configurable CNY 1,000,000 virtual capital, isolated accounts and audited cash ledger.
+
+## v0.4.0 — Phase 4: Global Financial News Center
+- Added attributed news-source registry and license-status controls.
+- Added news, company-announcement, earnings, macro and analysis article records.
+- Added symbol association, canonical URL deduplication, moderation workflow and public read APIs.
+- Publication requires active source, cleared license status and explicit reviewer verification.
+- No external news provider or crawler is connected; no synthetic news is presented as real.
+
+
+## v0.5.0 — Multiplatform Clients & Admin Console
+- Added responsive same-origin Web client for account, market catalogue, news, paper orders, portfolio and order history.
+- Added owner/admin console for user roles, virtual-capital defaults, source registration and news moderation.
+- Added owner_multi role-management endpoints, active-owner guardrails and administrative audit events.
+- Added Android WebView client shell with configurable server URL and Android Studio project.
+- Added static asset serving from the backend.
+- Licensed market feed remains disconnected; demo fixtures remain clearly labelled and cannot be used for public trading fills.

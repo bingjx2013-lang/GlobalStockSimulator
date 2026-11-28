@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.globalstocksimulator.app'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'com.globalstocksimulator.app'
+        minSdk 23
+        targetSdk 34
+        versionCode 5
+        versionName '0.5.0'
+    }
+}
