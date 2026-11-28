@@ -3,10 +3,11 @@ from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlparse
 from .database import Database
+from .migrations import migrate
 from .security import hash_password,verify_password,issue_token,read_token
-from .marketdata import init_market_db, instruments, ingest_demo, latest, quote, sources
-from .trading import init_trading, submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
-from .news import init_news, create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
+from .marketdata import instruments, ingest_demo, latest, quote, sources
+from .trading import submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
+from .news import create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
 ENV=os.getenv('GSS_ENV','development').lower()
 SECRET=os.getenv('GSS_TOKEN_SECRET','')
 if ENV=='production':
