@@ -1,3 +1,10 @@
+## v0.7.0 — Cookie session & operations baseline (candidate)
+- Added persistent server-side web sessions with HttpOnly, SameSite=Lax cookies and database expiry/revocation; the raw session secret is never stored.
+- Added double-submit CSRF cookie/header validation for cookie-authenticated POST routes; Bearer API authentication remains supported without CSRF changes.
+- Switched the public Web client and admin console away from localStorage bearer-token storage to same-origin cookie sessions.
+- Added /ready database connectivity probe and HTTP integration tests for cookie flags, CSRF rejection/acceptance, readiness and Bearer compatibility.
+- Retained provider-neutral TOTP/email primitives and PostgreSQL backup tooling. Persistent MFA enrollment/challenge and persisted one-time email workflows are deferred to v0.8.0.
+
 ## v0.6.0 — PostgreSQL persistence candidate
 - Added an optional psycopg v3 adapter while retaining SQLite for local development.
 - Added compatibility translation for project schema initialization, placeholders, generated IDs and idempotent inserts.
