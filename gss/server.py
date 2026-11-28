@@ -13,8 +13,8 @@ SECRET=os.getenv('GSS_TOKEN_SECRET','')
 if ENV=='production':
  if len(SECRET)<32 or SECRET in ('INSECURE-LOCAL-DEV-ONLY-CHANGE-ME','REPLACE_WITH_LONG_RANDOM_SECRET'):
   raise RuntimeError('Production requires GSS_TOKEN_SECRET with at least 32 characters')
- if os.getenv('GSS_DATABASE_URL'):
-  raise RuntimeError('PostgreSQL adapter is not installed in this release; refusing unsafe SQLite fallback')
+ if not os.getenv('GSS_DATABASE_URL'):
+  raise RuntimeError('Production requires GSS_DATABASE_URL; SQLite is local-development only')
  if not os.getenv('GSS_OWNER_EMAIL') or len(os.getenv('GSS_OWNER_PASSWORD',''))<16:
   raise RuntimeError('Production requires GSS_OWNER_EMAIL and GSS_OWNER_PASSWORD (16+ characters)')
 if not SECRET:
