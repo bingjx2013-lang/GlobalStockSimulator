@@ -1,4 +1,4 @@
-# Global Stock Simulator v0.5.1 — Production hardening
+# Global Stock Simulator v0.6.0 — PostgreSQL persistence and production hardening candidate
 
 ## Deployment target
 - Render region: Singapore
@@ -8,7 +8,8 @@
 ## Security changes in this branch
 - Production startup rejects missing/weak token secrets.
 - Production startup requires a bootstrap owner email and a 16+ character owner password.
-- Production startup refuses to silently fall back to SQLite when a PostgreSQL URL is supplied. The PostgreSQL adapter is a separate required gate.
+- Production startup requires `GSS_DATABASE_URL` and refuses SQLite fallback.
+- PostgreSQL adapter, row-level trading locks and versioned schema migrations are implemented and pass CI integration against PostgreSQL 17.
 - CORS is no longer wildcarded in production; configure GSS_ALLOWED_ORIGINS as a comma-separated allow-list. Same-origin requests remain supported.
 - Basic per-IP/per-route request throttling is applied.
 - Security response headers are added.
@@ -16,10 +17,10 @@
 
 ## Explicit production blockers
 This branch is not deployable to the public internet until all of the following are completed:
-1. PostgreSQL support for every database module and a tested SQLite-to-PostgreSQL migration.
+1. A separate, reviewed SQLite historical-data transfer utility and validation against the actual Supabase target.
 2. Production-grade rate limiting shared across instances (the in-process limiter here is only a safety baseline).
 3. Secure browser session/token storage, email verification, password recovery and privileged-account MFA.
-4. Automated tests on the exact release commit and a successful staging health/auth/trading smoke test.
+4. Automated tests on the exact final release commit and a successful staging health/auth/trading smoke test.
 5. Backup/restore and monitoring validation.
 
 ## Data truthfulness
