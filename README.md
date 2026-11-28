@@ -1,4 +1,4 @@
-# Global Stock Simulator v0.5.0 — Phase 5
+# Global Stock Simulator v0.5.1 — Production hardening candidate
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+; standard library only.
 
 ## Run locally
