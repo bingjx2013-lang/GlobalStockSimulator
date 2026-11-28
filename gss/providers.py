@@ -2,7 +2,7 @@
 import json, time, urllib.request, urllib.parse, xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
-UA="GlobalStockSimulator/1.0 (+https://github.com/bingjx2013-lang/GlobalStockSimulator)"
+UA="GlobalStockSimulator/1.0 (+https://github.com/bingjx2013-lang/GlobalStockSimulator)"\n_LAST_QUOTES_REFRESH=0\n_LAST_REFRESH_STATE={"status":"not_started","updated":[],"errors":[]}
 def _get(url):
     req=urllib.request.Request(url,headers={"User-Agent":UA})
     with urllib.request.urlopen(req,timeout=10) as response: return response.read()
@@ -57,7 +57,7 @@ def refresh_quotes(db, force=False):
                     (row["id"],item["price"],item["volume"],item["change_pct"],item["currency"],item["data_status"],item["source"],item["observed_at"]))
             updated.append(row["symbol"])
         except Exception as exc: errors.append({"symbol":row["symbol"],"error":str(exc)[:180]})
-    return {"updated":updated,"errors":errors,"refreshed_at":datetime.now(timezone.utc).isoformat(),"status":"ok" if updated else "unavailable"}
+    _LAST_QUOTES_REFRESH=time.time()\n    _LAST_REFRESH_STATE={"updated":updated,"errors":errors,"refreshed_at":datetime.now(timezone.utc).isoformat(),"status":"ok" if updated else "unavailable"}\n    return _LAST_REFRESH_STATE
 
 def yahoo_candles(symbol, exchange):
     row={"symbol":symbol,"exchange_code":exchange}
