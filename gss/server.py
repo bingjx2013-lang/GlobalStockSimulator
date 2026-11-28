@@ -1,4 +1,4 @@
-import json, os, re, mimetypes, time, threading
+import json, os, re, mimetypes, time, threading, secrets, hashlib, hmac
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from urllib.parse import urlparse
@@ -60,9 +60,36 @@ class Handler(BaseHTTPRequestHandler):
   return json.loads(self.rfile.read(n) or b'{}')
  def current(self):
   h=self.headers.get('Authorization','')
-  if not h.startswith('Bearer '):return None
-  claim=read_token(h[7:],SECRET); u=DB.user(int(claim['sub'])) if claim else None
+  if h.startswith('Bearer '):
+   claim=read_token(h[7:],SECRET); u=DB.user(int(claim['sub'])) if claim else None
+   return u if u and u['status']=='active' else None
+  session=''
+  for part in self.headers.get('Cookie','').split(';'):
+   k,sep,v=part.strip().partition('=')
+   if sep and k=='gss_session': session=v
+  if not session:return None
+  digest=hashlib.sha256(session.encode()).hexdigest()
+  with DB.connect() as c:
+   row=c.execute("SELECT user_id,expires_at FROM web_sessions WHERE token_hash=?",(digest,)).fetchone()
+   if not row:return None
+   if int(row['expires_at'])<int(time.time()):
+    c.execute("DELETE FROM web_sessions WHERE token_hash=?",(digest,));return None
+  u=DB.user(int(row['user_id']))
   return u if u and u['status']=='active' else None
+ def _cookie_session(self,user_id):
+  raw=secrets.token_urlsafe(32); csrf=secrets.token_urlsafe(32); now=int(time.time())
+  with DB.connect() as c:
+   c.execute("INSERT INTO web_sessions(token_hash,user_id,expires_at,created_at) VALUES(?,?,?,?)",(hashlib.sha256(raw.encode()).hexdigest(),user_id,now+TTL,now))
+  secure='; Secure' if ENV=='production' or self.headers.get('X-Forwarded-Proto')=='https' else ''
+  self.send_header('Set-Cookie',f'gss_session={raw}; Path=/; HttpOnly; SameSite=Lax; Max-Age={TTL}'+secure)
+  self.send_header('Set-Cookie',f'gss_csrf={csrf}; Path=/; SameSite=Lax; Max-Age={TTL}'+secure)
+ def _csrf_ok(self):
+  csrf=''
+  for part in self.headers.get('Cookie','').split(';'):
+   k,sep,v=part.strip().partition('=')
+   if sep and k=='gss_csrf': csrf=v
+  supplied=self.headers.get('X-CSRF-Token','')
+  return bool(csrf and supplied and hmac.compare_digest(csrf,supplied))
  def require(self,role='user'):
   u=self.current()
   if not u:raise PermissionError('Authentication required')
@@ -78,7 +105,12 @@ class Handler(BaseHTTPRequestHandler):
     root=WEB_ROOT.resolve()
     if root not in target.parents or not target.is_file(): return send(self,404,{'error':'Static file not found'})
     raw=target.read_bytes(); self.send_response(200); self.send_header('Content-Type',mimetypes.guess_type(str(target))[0] or 'application/octet-stream'); self.send_header('Content-Length',str(len(raw))); self.send_header('Cache-Control','no-cache'); self.end_headers(); self.wfile.write(raw); return
-   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.6.0','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
+   if p=='/ready':
+    try:
+     with DB.connect() as c:c.execute('SELECT 1').fetchone()
+     return send(self,200,{'status':'ready','database':'ok','version':'0.7.0'})
+    except Exception:return send(self,503,{'status':'not_ready','database':'unavailable'})
+   if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':'0.7.0','phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
    if p=='/markets/exchanges':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM exchanges ORDER BY code')]
     return send(self,200,{'items':rows})
@@ -153,17 +185,32 @@ class Handler(BaseHTTPRequestHandler):
   if not self._guard(): return
   try:
    p=urlparse(self.path).path; d=self.body()
+   auth=self.headers.get('Authorization','')
+   if p not in ('/auth/login','/auth/register') and not auth.startswith('Bearer ') and 'gss_session=' in self.headers.get('Cookie','') and not self._csrf_ok():
+    return send(self,403,{'error':'CSRF validation failed'})
+   if p=='/auth/logout':
+    raw=''
+    for part in self.headers.get('Cookie','').split(';'):
+     k,sep,v=part.strip().partition('=')
+     if sep and k=='gss_session': raw=v
+    if raw:
+     with DB.connect() as c:c.execute('DELETE FROM web_sessions WHERE token_hash=?',(hashlib.sha256(raw.encode()).hexdigest(),))
+    self.send_response(204); self.send_header('Set-Cookie','gss_session=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0'); self.send_header('Set-Cookie','gss_csrf=; Path=/; SameSite=Lax; Max-Age=0'); self.end_headers(); return
    if p=='/auth/register':
     email=str(d.get('email','')).strip().lower(); pw=str(d.get('password',''))
     if not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email):return send(self,400,{'error':'Valid email required'})
     ph=hash_password(pw)
     try:u=DB.register(email,ph)
     except Exception:return send(self,409,{'error':'Email already registered'})
-    return send(self,201,{'user':u,'account':DB.account(u['id']),'access_token':issue_token(u['id'],u['role'],SECRET,TTL),'token_type':'Bearer'})
+    self.send_response(201); self.send_header('Content-Type','application/json; charset=utf-8'); self._cookie_session(u['id'])
+    raw=json.dumps({'user':u,'account':DB.account(u['id']),'token_type':'Cookie'},ensure_ascii=False).encode()
+    self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw); return
    if p=='/auth/login':
     u=DB.by_email(str(d.get('email','')))
     if not u or u['status']!='active' or not verify_password(str(d.get('password','')),u['password_hash']):return send(self,401,{'error':'Invalid credentials'})
-    return send(self,200,{'user':DB.user(u['id']),'access_token':issue_token(u['id'],u['role'],SECRET,TTL),'token_type':'Bearer'})
+    self.send_response(200); self.send_header('Content-Type','application/json; charset=utf-8'); self._cookie_session(u['id'])
+    raw=json.dumps({'user':DB.user(u['id']),'token_type':'Cookie'},ensure_ascii=False).encode()
+    self.send_header('Content-Length',str(len(raw))); self.end_headers(); self.wfile.write(raw); return
    if p=='/admin/users/role':
     actor=self.require('owner'); uid=int(d.get('user_id',0)); role=str(d.get('role',''))
     if role not in RANK: return send(self,400,{'error':'Invalid role'})
