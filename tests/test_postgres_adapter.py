@@ -109,7 +109,7 @@ class PostgreSQLStackIntegrationTests(unittest.TestCase):
         try:
             parts = urlsplit(base_url)
             query = dict(parse_qsl(parts.query, keep_blank_values=True))
-            query["options"] = f"-c search_path={schema}"
+            query["options"] = f"-csearch_path={schema}"
             isolated_url = urlunsplit((
                 parts.scheme, parts.netloc, parts.path,
                 urlencode(query), parts.fragment,
