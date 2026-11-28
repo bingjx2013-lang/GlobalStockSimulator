@@ -48,3 +48,30 @@ jobs:
         run: python -m compileall -q gss tests
       - name: Run PostgreSQL adapter integration tests
         run: python -m unittest discover -s tests -p 'test_postgres_adapter.py' -v
+
+  android-debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Android SDK 34
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+      - name: Set up Gradle 8.2.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.2.1'
+      - name: Assemble Android debug APK
+        run: gradle --no-daemon -p android assembleDebug
+      - name: Upload Android debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlobalStockSimulator-v0.6.0-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
