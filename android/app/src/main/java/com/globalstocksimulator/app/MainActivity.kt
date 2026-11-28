@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ShowChart
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -125,6 +126,7 @@ private fun GssApp(prefs: android.content.SharedPreferences) {
     var news by remember { mutableStateOf<List<NewsItem>>(emptyList()) }
     var portfolio by remember { mutableStateOf<Portfolio?>(null) }
     var orders by remember { mutableStateOf<List<OrderItem>>(emptyList()) }
+    var watchlist by remember { mutableStateOf(prefs.getStringSet("watchlist", setOf("AAPL", "MSFT", "600519", "0700", "NVDA"))?.toSet() ?: emptySet()) }
     var selectedQuote by remember { mutableStateOf<Quote?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -182,6 +184,13 @@ private fun GssApp(prefs: android.content.SharedPreferences) {
                 news = news,
                 portfolio = portfolio,
                 orders = orders,
+                watchlist = watchlist,
+                onToggleWatch = { symbol ->
+                    watchlist = if (symbol in watchlist) watchlist - symbol else watchlist + symbol
+                    prefs.edit().putStringSet("watchlist", watchlist).apply()
+                },
+                base = base,
+                onBaseChange = { newBase -> base = newBase.trim(); prefs.edit().putString("server", newBase.trim()).apply() },
                 loading = loading,
                 error = error,
                 onRefresh = { reload() },
@@ -304,6 +313,10 @@ private fun MainShell(
     news: List<NewsItem>,
     portfolio: Portfolio?,
     orders: List<OrderItem>,
+    watchlist: Set<String>,
+    onToggleWatch: (String) -> Unit,
+    base: String,
+    onBaseChange: (String) -> Unit,
     loading: Boolean,
     error: String?,
     onRefresh: () -> Unit,
@@ -347,18 +360,18 @@ private fun MainShell(
                 Text(error, color = Down, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
             when (tab) {
-                0 -> MarketsScreen(quotes, instruments, onSelectQuote)
-                1 -> WatchlistScreen(quotes, onSelectQuote)
+                0 -> MarketsScreen(quotes, instruments, watchlist, onToggleWatch, onSelectQuote)
+                1 -> WatchlistScreen(quotes, watchlist, onToggleWatch, onSelectQuote)
                 2 -> NewsScreen(news)
                 3 -> TradingScreen(portfolio, orders)
-                else -> ProfileScreen(me, onLogout, quotes)
+                else -> ProfileScreen(me, onLogout, quotes, base, onBaseChange)
             }
         }
     }
 }
 
 @Composable
-private fun MarketsScreen(quotes: List<Quote>, instruments: List<Instrument>, onSelect: (Quote) -> Unit) {
+private fun MarketsScreen(quotes: List<Quote>, instruments: List<Instrument>, watchlist: Set<String>, onToggleWatch: (String) -> Unit, onSelect: (Quote) -> Unit) {
     var query by remember { mutableStateOf("") }
     val merged = remember(quotes, instruments) { mergeQuotes(quotes, instruments) }
     val filtered = remember(merged, query) {
@@ -387,14 +400,13 @@ private fun MarketsScreen(quotes: List<Quote>, instruments: List<Instrument>, on
             }
         }
         if (filtered.isEmpty()) item { EmptyCard("暂无行情数据，点击右上角刷新") }
-        items(filtered, key = { it.symbol }) { quote -> QuoteRow(quote) { onSelect(quote) } }
+        items(filtered, key = { it.symbol }) { quote -> QuoteRow(quote, quote.symbol in watchlist, { onToggleWatch(quote.symbol) }) { onSelect(quote) } }
     }
 }
 
 @Composable
-private fun WatchlistScreen(quotes: List<Quote>, onSelect: (Quote) -> Unit) {
-    val defaults = remember { setOf("AAPL", "MSFT", "600519", "0700", "NVDA") }
-    val list = quotes.filter { it.symbol in defaults }
+private fun WatchlistScreen(quotes: List<Quote>, watchlist: Set<String>, onToggleWatch: (String) -> Unit, onSelect: (Quote) -> Unit) {
+    val list = quotes.filter { it.symbol in watchlist }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -402,12 +414,12 @@ private fun WatchlistScreen(quotes: List<Quote>, onSelect: (Quote) -> Unit) {
     ) {
         item { Text("默认自选 · ${list.size} 个", color = TextMuted, fontSize = 11.sp) }
         if (list.isEmpty()) item { EmptyCard("暂无自选行情，稍后刷新") }
-        items(list, key = { it.symbol }) { quote -> QuoteRow(quote) { onSelect(quote) } }
+        items(list, key = { it.symbol }) { quote -> QuoteRow(quote, true, { onToggleWatch(quote.symbol) }) { onSelect(quote) } }
     }
 }
 
 @Composable
-private fun QuoteRow(quote: Quote, onClick: () -> Unit) {
+private fun QuoteRow(quote: Quote, watched: Boolean, onToggleWatch: () -> Unit, onClick: () -> Unit) {
     val change = quote.changePct
     val color = when {
         change == null -> TextMuted
@@ -430,7 +442,12 @@ private fun QuoteRow(quote: Quote, onClick: () -> Unit) {
                 Text(quote.currency + " · " + quote.exchange, color = TextMuted, fontSize = 10.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(if (quote.price > 0) formatPrice(quote.price) else "—", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onToggleWatch, modifier = Modifier.size(30.dp)) {
+                        Icon(if (watched) Icons.Default.Star else Icons.Default.StarBorder, contentDescription = "自选", tint = if (watched) Cyan else TextMuted)
+                    }
+                    Text(if (quote.price > 0) formatPrice(quote.price) else "—", color = TextMain, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                }
                 Text(
                     change?.let { (if (it >= 0) "+" else "") + String.format(Locale.US, "%.2f%%", it) } ?: "—",
                     color = color, fontSize = 12.sp, fontWeight = FontWeight.Medium
@@ -752,7 +769,7 @@ private fun TradingScreen(portfolio: Portfolio?, orders: List<OrderItem>) {
 }
 
 @Composable
-private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>) {
+private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>, base: String, onBaseChange: (String) -> Unit) {
     val live = quotes.count { it.status == "real_time" }
     val delayed = quotes.count { it.status == "delayed" }
     LazyColumn(
@@ -783,6 +800,15 @@ private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>) {
                         Text("$delayed 个", color = Warn)
                     }
                     Text("公开源仅用于模拟参考，不是交易所授权实时行情。", color = TextMuted, fontSize = 10.sp)
+                }
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("服务端设置", color = TextMain, fontWeight = FontWeight.Bold)
+                    OutlinedTextField(value = base, onValueChange = onBaseChange, label = { Text("API 服务端地址") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Text("修改后将使用新地址重新请求 API。仅支持 HTTPS。", color = TextMuted, fontSize = 10.sp)
                 }
             }
         }
