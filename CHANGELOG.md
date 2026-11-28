@@ -1,3 +1,11 @@
+## v0.5.1 — Production hardening candidate
+- Added production fail-closed checks for strong token secrets and bootstrap owner credentials.
+- Added configurable CORS allow-list, basic per-IP/per-route throttling, and security response headers.
+- Honored Render PORT and public service binding.
+- Added production deployment gates; PostgreSQL support and migration are still required before any public deployment.
+- Added GitHub Actions Python compilation and unit/integration test workflow.
+- Candidate is not approved for public deployment until CI passes and PostgreSQL adapter/migration are implemented and tested.
+
 # Changelog
 ## v0.3.0 — Phase 3 paper trading engine
 - Added atomic cash-equity market/limit order submission and order ownership checks.
