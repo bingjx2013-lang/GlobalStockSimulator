@@ -1,3 +1,6 @@
+-- LEGACY REFERENCE SNAPSHOT ONLY (pre-v0.6.0); not applied by the application.
+-- Runtime schema source of truth: gss/database.py + gss/migrations.py.
+-- Do not apply this file to a v0.6.0 database.
 CREATE TABLE users(id BIGSERIAL PRIMARY KEY,email TEXT NOT NULL UNIQUE,password_hash TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('owner','super_admin','admin','user')),status TEXT NOT NULL DEFAULT 'active',created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE settings(key TEXT PRIMARY KEY,value TEXT NOT NULL,updated_by BIGINT REFERENCES users(id),updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE TABLE virtual_accounts(id BIGSERIAL PRIMARY KEY,user_id BIGINT NOT NULL UNIQUE REFERENCES users(id),currency CHAR(3) NOT NULL DEFAULT 'CNY',cash_minor BIGINT NOT NULL CHECK(cash_minor>=0),created_at TIMESTAMPTZ NOT NULL DEFAULT now());
