@@ -26,7 +26,7 @@ GitHub Actions runs the existing SQLite suite and a separate PostgreSQL 17 servi
 This candidate does not connect a licensed real-time market or news feed. Demo prices remain synthetic and are prohibited from normal public order matching.
 
 ## Not yet complete
-- Historical SQLite database export/import into PostgreSQL has not been implemented or tested.
-- The actual Supabase project has not yet received this schema from the application.
+- A one-time transfer utility now exists at `scripts/migrate_sqlite_to_postgres.py`; CI validates a legacy SQLite dataset copied into an isolated PostgreSQL 17 schema. Take a backup and use a fresh empty target; the utility is not an incremental merge tool.
+- The actual Supabase project has not yet received the schema or any historical data; the transfer utility has not been run against the user's Supabase project.
 - Production shared rate limiting, secure session/token storage, email verification, password recovery, privileged-account MFA, backup/restore validation, monitoring and staging acceptance remain blockers.
 - No Render service has been created or deployed.
