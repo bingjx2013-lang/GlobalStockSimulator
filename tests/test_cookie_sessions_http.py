@@ -1,4 +1,5 @@
 import http.client, json, os, tempfile, threading, unittest
+from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from urllib.parse import urlparse
 
@@ -45,6 +46,16 @@ class CookieSessionHttpTests(unittest.TestCase):
     def test_health_readiness(self):
         status,_,body=self.request("GET","/ready")
         self.assertEqual(status,200); self.assertEqual(json.loads(body)["status"],"ready")
+    def test_quote_endpoint_reports_actual_provenance(self):
+        sample=[{"symbol":"AAPL","data_status":"delayed"},{"symbol":"600519","data_status":"real_time"}]
+        with patch.object(server,"refresh_quotes",return_value={"status":"ok","refreshed_at":"2026-11-28T09:00:00Z"}), patch.object(server,"latest",return_value=sample):
+            status,_,body=self.request("GET","/markets/quotes")
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertEqual(payload["data_status"],"mixed")
+        self.assertEqual(payload["items"],sample)
+        self.assertEqual(payload["refresh"]["status"],"ok")
+
     def test_bearer_api_remains_supported(self):
         user=server.DB.register("bearer@example.invalid",hash_password("long-password-456"))
         token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
