@@ -56,6 +56,16 @@ class CookieSessionHttpTests(unittest.TestCase):
         self.assertEqual(payload["items"],sample)
         self.assertEqual(payload["refresh"]["status"],"ok")
 
+    def test_candles_endpoint_passes_requested_interval(self):
+        user=server.DB.register("candles@example.invalid",hash_password("long-password-789"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample=[{"time":"2026-11-28T09:30:00+00:00","open":100,"high":102,"low":99,"close":101,"volume":123,"source":"yahoo-finance-chart","data_status":"delayed"}]
+        with patch.object(server,"yahoo_candles",return_value=sample) as provider:
+            status,_,body=self.request("GET","/markets/candles?symbol=AAPL&interval=5m",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)["items"],sample)
+        provider.assert_called_once_with("AAPL","XNAS","5m")
+
     def test_bearer_api_remains_supported(self):
         user=server.DB.register("bearer@example.invalid",hash_password("long-password-456"))
         token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
