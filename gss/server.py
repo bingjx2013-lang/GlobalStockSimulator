@@ -26,10 +26,33 @@ _RATE_LOCK=threading.Lock(); _RATE_BUCKETS={}
 RANK={'user':1,'admin':2,'super_admin':3,'owner':4}
 WEB_ROOT=Path(__file__).resolve().parent.parent/'web'
 def send(h,status,obj):
- raw=json.dumps(obj,ensure_ascii=False).encode(); h.send_response(status); h.send_header('Content-Type','application/json; charset=utf-8'); h.send_header('Content-Length',str(len(raw))); h.send_header('Access-Control-Allow-Origin','*'); h.send_header('Access-Control-Allow-Headers','Authorization, Content-Type'); h.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS'); h.end_headers(); h.wfile.write(raw)
+ raw=json.dumps(obj,ensure_ascii=False).encode(); h.send_response(status); h.send_header('Content-Type','application/json; charset=utf-8'); h.send_header('Content-Length',str(len(raw)))
+ origin=h.headers.get('Origin')
+ if ENV!='production' and not ALLOWED_ORIGINS: h.send_header('Access-Control-Allow-Origin','*')
+ elif origin and (origin in ALLOWED_ORIGINS or origin==f"{'https' if h.headers.get('X-Forwarded-Proto')=='https' else 'http'}://{h.headers.get('Host','')}"):
+  h.send_header('Access-Control-Allow-Origin',origin); h.send_header('Vary','Origin')
+ h.send_header('Access-Control-Allow-Headers','Authorization, Content-Type'); h.send_header('Access-Control-Allow-Methods','GET, POST, OPTIONS'); h.send_header('X-Content-Type-Options','nosniff'); h.send_header('Referrer-Policy','strict-origin-when-cross-origin'); h.end_headers()
+ if status!=204: h.wfile.write(raw)
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args): print('[GSS]',fmt%args)
- def do_OPTIONS(self):send(self,204,{})
+ def _limited(self):
+  now=time.time(); key=(self.client_address[0],urlparse(self.path).path); window=int(now//60)
+  with _RATE_LOCK:
+   for k,v in list(_RATE_BUCKETS.items()):
+    if v[0]<window-1: _RATE_BUCKETS.pop(k,None)
+   bucket=_RATE_BUCKETS.get(key,(window,0))
+   if bucket[0]!=window: bucket=(window,0)
+   if bucket[1]>=RATE_LIMIT: return True
+   _RATE_BUCKETS[key]=(window,bucket[1]+1)
+  return False
+ def _guard(self):
+  if self._limited(): send(self,429,{'error':'Rate limit exceeded'}); return False
+  return True
+ def do_OPTIONS(self):
+  origin=self.headers.get('Origin')
+  if ENV=='production' and origin and ALLOWED_ORIGINS and origin not in ALLOWED_ORIGINS:
+   return send(self,403,{'error':'Origin not allowed'})
+  send(self,204,{})
  def body(self):
   n=int(self.headers.get('Content-Length','0'))
   if n>1000000:raise ValueError('Body too large')
@@ -45,6 +68,7 @@ class Handler(BaseHTTPRequestHandler):
   if RANK[u['role']]<RANK[role]:raise PermissionError('Insufficient role')
   return u
  def do_GET(self):
+  if not self._guard(): return
   try:
    p=urlparse(self.path).path
    if p in ('/','/app','/admin-ui') or p.startswith('/assets/'):
@@ -125,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
   except PermissionError as e:return send(self,401 if 'Authentication required' in str(e) else 403,{'error':str(e)})
   except Exception as e:return send(self,400,{'error':str(e)})
  def do_POST(self):
+  if not self._guard(): return
   try:
    p=urlparse(self.path).path; d=self.body()
    if p=='/auth/register':
