@@ -10,7 +10,7 @@ Live demo: <https://global-stock-simulator.onrender.com>
 See `docs/DEPLOYMENT_RENDER.md` for a free Render web service plus PostgreSQL blueprint (`render.yaml`). The free Render database expires after 30 days; use Supabase or a paid database for durability. Do not expose a local development server directly to the public internet.
 
 ## Run locally
-Set `GSS_OWNER_EMAIL`, `GSS_OWNER_PASSWORD` (at least 12 characters) and a strong `GSS_TOKEN_SECRET`, then run `python -m gss.server`. Default URL: `http://127.0.0.1:8080`. Set `GSS_HOST`, `GSS_PORT`, `GSS_DB` as needed. Do not expose this development server directly to the public internet.
+Set `GSS_OWNER_EMAIL`, `GSS_OWNER_PASSWORD` (at least 16 characters in production) and a strong `GSS_TOKEN_SECRET`, then run `python -m gss.server`. Default URL: `http://127.0.0.1:8080`. Set `GSS_HOST`, `GSS_PORT`, `GSS_DB` as needed. Do not expose this development server directly to the public internet.
 
 Default new-user capital is `GSS_DEFAULT_CAPITAL_MINOR=100000000` (CNY fen = ¥1,000,000.00). This is virtual money only. Changing the default affects future accounts, not existing accounts.
 
