@@ -29,14 +29,19 @@ class CookieSessionHttpTests(unittest.TestCase):
         h={"Content-Type":"application/json"}
         h.update(headers or {})
         c.request(method,path,body=raw,headers=h)
-        r=c.getresponse(); data=r.read(); result=(r.status,dict(r.getheaders()),data)
+        r=c.getresponse(); data=r.read(); result=(r.status,r.getheaders(),data)
         c.close(); return result
     def test_cookie_session_csrf_and_readiness(self):
         status,headers,body=self.request("POST","/auth/register",{"email":"cookie@example.invalid","password":"long-password-123"})
         self.assertEqual(status,201)
-        cookies=headers.get_all("Set-Cookie") if hasattr(headers,"get_all") else []
-        # Header dict is case-normalized by http.client; retain raw response headers via separate lookup.
-        self.assertTrue(any("gss_session=" in v and "HttpOnly" in v for k,v in headers.items() if k.lower()=="set-cookie"))
+        set_cookies=[v for k,v in headers if k.lower()=="set-cookie"]
+        self.assertTrue(any("gss_session=" in v and "HttpOnly" in v for v in set_cookies))
+        csrf_cookie=next(v.split(";",1)[0] for v in set_cookies if v.startswith("gss_csrf="))
+        session_cookie=next(v.split(";",1)[0] for v in set_cookies if v.startswith("gss_session="))
+        status,_,_=self.request("POST","/auth/logout",headers={"Cookie":session_cookie+"; "+csrf_cookie})
+        self.assertEqual(status,403)
+        status,_,_=self.request("POST","/auth/logout",headers={"Cookie":session_cookie+"; "+csrf_cookie,"X-CSRF-Token":csrf_cookie.split("=",1)[1]})
+        self.assertEqual(status,204)
     def test_health_readiness(self):
         status,_,body=self.request("GET","/ready")
         self.assertEqual(status,200); self.assertEqual(json.loads(body)["status"],"ready")
