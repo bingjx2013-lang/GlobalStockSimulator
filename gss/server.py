@@ -123,7 +123,9 @@ class Handler(BaseHTTPRequestHandler):
    if p=='/markets/quotes':
     state=refresh_quotes(DB)
     items=latest(DB)
-    return send(self,200,{'items':items,'data_status':'mixed' if items else 'unavailable','source':'provider-adapters','observed_at':state.get('refreshed_at'),'refresh':state,'licensed_live_feed_connected':False})
+    statuses={x.get('data_status','unavailable') for x in items}
+    data_status=(next(iter(statuses)) if len(statuses)==1 else ('mixed' if statuses else 'unavailable'))
+    return send(self,200,{'items':items,'data_status':data_status,'source':'provider-adapters','observed_at':state.get('refreshed_at'),'refresh':state,'licensed_live_feed_connected':False})
    if p.startswith('/markets/quote/'):
     item=quote(DB,p.rsplit('/',1)[-1])
     return send(self,200,{'quote':item} if item else {'error':'Quote not found'},200 if item else 404)
