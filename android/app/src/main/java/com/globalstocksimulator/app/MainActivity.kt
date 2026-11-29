@@ -857,20 +857,26 @@ private fun formatPrice(value: Double): String = String.format(Locale.US, "%,.2f
 private fun statusLabel(status: String): String = when (status) {
     "real_time" -> "实时"
     "delayed" -> "延迟"
+    "end_of_day" -> "收盘数据"
+    "unverified" -> "未验证"
     "demo" -> "演示"
     "unavailable" -> "无行情"
+    "stale" -> "已过期"
     else -> status
 }
 private fun statusColor(status: String): Color = when (status) {
     "real_time" -> Up
-    "delayed" -> Warn
+    "delayed", "end_of_day" -> Warn
     "demo" -> Down
+    "unverified", "unavailable", "stale" -> TextMuted
     else -> TextMuted
 }
 private fun dataStatusSummary(quotes: List<Quote>): String {
     val live = quotes.count { it.status == "real_time" }
-    val delayed = quotes.count { it.status == "delayed" }
-    return "实时 $live · 延迟 $delayed"
+    val delayed = quotes.count { it.status == "delayed" || it.status == "end_of_day" }
+    val unverified = quotes.count { it.status == "unverified" }
+    val demo = quotes.count { it.status == "demo" }
+    return "实时 $live · 延迟 $delayed · 未验证 $unverified · 演示 $demo"
 }
 private fun shortTime(value: String): String {
     if (value.isBlank()) return "—"
