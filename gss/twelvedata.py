@@ -113,7 +113,7 @@ def candles(symbol, exchange, interval="1d"):
     if interval not in intervals:
         raise ValueError("Unsupported candle interval; use 1m, 5m or 1d")
     payload = _request("/time_series", {
-        "symbol": symbol, "exchange": EXCHANGE_NAMES.get(exchange, exchange),
+        "symbol": symbol, "mic_code": str(exchange).upper(),
         "interval": intervals[interval], "outputsize": "500",
         "format": "JSON", "timezone": "UTC",
     })
