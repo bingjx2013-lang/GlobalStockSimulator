@@ -44,7 +44,7 @@ def _request(path, params):
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "GlobalStockSimulator/1.1",
+            "User-Agent": "GlobalStockSimulator/1.2",
             "Accept": "application/json",
             "Authorization": "apikey " + key,
         },
