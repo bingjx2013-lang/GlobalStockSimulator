@@ -176,6 +176,8 @@ private fun GssApp(prefs: android.content.SharedPreferences) {
                 onOrderPlaced = { reload() }
             )
             else -> MainShell(
+                api = api,
+                token = token,
                 tab = tab,
                 onTab = { tab = it },
                 me = me,
@@ -185,8 +187,13 @@ private fun GssApp(prefs: android.content.SharedPreferences) {
                 portfolio = portfolio,
                 orders = orders,
                 watchlist = watchlist,
-                onToggleWatch = { symbol ->
-                    watchlist = if (symbol in watchlist) watchlist - symbol else watchlist + symbol
+                onToggleWatch = { marketKey ->
+                    val legacySymbol = marketKey.substringAfter(':', marketKey)
+                    watchlist = when {
+                        marketKey in watchlist -> watchlist - marketKey
+                        legacySymbol in watchlist -> watchlist - legacySymbol
+                        else -> watchlist + marketKey
+                    }
                     prefs.edit().putStringSet("watchlist", watchlist).apply()
                 },
                 base = base,
@@ -305,6 +312,8 @@ private fun LoginScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainShell(
+    api: GssApi,
+    token: String,
     tab: Int,
     onTab: (Int) -> Unit,
     me: Me?,
@@ -360,7 +369,7 @@ private fun MainShell(
                 Text(error, color = Down, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
             }
             when (tab) {
-                0 -> MarketsScreen(quotes, instruments, watchlist, onToggleWatch, onSelectQuote)
+                0 -> MarketsScreen(api, token, quotes, instruments, watchlist, onToggleWatch, onRefresh, onSelectQuote)
                 1 -> WatchlistScreen(quotes, watchlist, onToggleWatch, onSelectQuote)
                 2 -> NewsScreen(news)
                 3 -> TradingScreen(portfolio, orders)
@@ -371,8 +380,22 @@ private fun MainShell(
 }
 
 @Composable
-private fun MarketsScreen(quotes: List<Quote>, instruments: List<Instrument>, watchlist: Set<String>, onToggleWatch: (String) -> Unit, onSelect: (Quote) -> Unit) {
+private fun MarketsScreen(
+    api: GssApi,
+    token: String,
+    quotes: List<Quote>,
+    instruments: List<Instrument>,
+    watchlist: Set<String>,
+    onToggleWatch: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onSelect: (Quote) -> Unit
+) {
     var query by remember { mutableStateOf("") }
+    var remoteResults by remember { mutableStateOf<List<Instrument>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    var importing by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     val merged = remember(quotes, instruments) { mergeQuotes(quotes, instruments) }
     val filtered = remember(merged, query) {
         val q = query.trim().lowercase()
@@ -386,12 +409,39 @@ private fun MarketsScreen(quotes: List<Quote>, instruments: List<Instrument>, wa
         item {
             OutlinedTextField(
                 value = query,
-                onValueChange = { query = it },
-                placeholder = { Text("搜索代码或名称", color = TextMuted) },
+                onValueChange = { query = it; remoteResults = emptyList(); searchError = null },
+                placeholder = { Text("搜索本地行情或全球证券代码/名称", color = TextMuted) },
                 leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    enabled = query.trim().isNotEmpty() && !searching && !importing,
+                    onClick = {
+                        scope.launch {
+                            searching = true
+                            searchError = null
+                            try {
+                                val result = withContext(Dispatchers.IO) {
+                                    api.searchCatalog("Bearer $token", query.trim(), 40)
+                                }
+                                remoteResults = parseInstruments(result)
+                            } catch (e: Exception) {
+                                searchError = friendlyError(e)
+                            } finally {
+                                searching = false
+                            }
+                        }
+                    }
+                ) {
+                    if (searching) CircularProgressIndicator(color = Navy, modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                    else Text("搜索全球证券")
+                }
+                Text("搜索供应商证券目录；未配置密钥时仅查本地目录", color = TextMuted, fontSize = 9.sp, modifier = Modifier.weight(1f))
+            }
+            if (searchError != null) Text(searchError!!, color = Down, fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
         }
         item {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -399,14 +449,57 @@ private fun MarketsScreen(quotes: List<Quote>, instruments: List<Instrument>, wa
                 Text(dataStatusSummary(filtered), color = Cyan, fontSize = 10.sp)
             }
         }
+        if (remoteResults.isNotEmpty()) {
+            item { Text("搜索结果 · ${remoteResults.size} 个", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 4.dp)) }
+            items(remoteResults, key = { "${it.exchange}:${it.symbol}" }) { instrument ->
+                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(instrument.symbol, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(instrument.name, color = TextMuted, fontSize = 11.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text("${instrument.exchange} · ${instrument.currency}", color = TextMuted, fontSize = 10.sp)
+                        }
+                        OutlinedButton(
+                            enabled = !importing,
+                            onClick = {
+                                scope.launch {
+                                    importing = true
+                                    searchError = null
+                                    try {
+                                        val body = JsonObject().apply {
+                                            addProperty("symbol", instrument.symbol)
+                                            addProperty("exchange_code", instrument.exchange)
+                                        }
+                                        val response = withContext(Dispatchers.IO) {
+                                            api.importInstrument("Bearer $token", body)
+                                        }
+                                        val quote = parseImportedQuote(response)
+                                        onRefresh()
+                                        if (quote.price > 0) onSelect(quote)
+                                        else searchError = "已导入 ${quote.symbol}，但当前没有可用报价；可刷新或稍后重试。"
+                                    } catch (e: Exception) {
+                                        searchError = friendlyError(e)
+                                    } finally {
+                                        importing = false
+                                    }
+                                }
+                            }
+                        ) { Text(if (importing) "导入中" else "导入", color = Cyan, fontSize = 11.sp) }
+                    }
+                }
+            }
+        }
         if (filtered.isEmpty()) item { EmptyCard("暂无行情数据，点击右上角刷新") }
-        items(filtered, key = { it.symbol }) { quote -> QuoteRow(quote, quote.symbol in watchlist, { onToggleWatch(quote.symbol) }) { onSelect(quote) } }
+        items(filtered, key = { "${it.exchange}:${it.symbol}" }) { quote ->
+            val key = "${quote.exchange}:${quote.symbol}"
+            QuoteRow(quote, key in watchlist || quote.symbol in watchlist, { onToggleWatch(key) }) { onSelect(quote) }
+        }
     }
 }
 
 @Composable
 private fun WatchlistScreen(quotes: List<Quote>, watchlist: Set<String>, onToggleWatch: (String) -> Unit, onSelect: (Quote) -> Unit) {
-    val list = quotes.filter { it.symbol in watchlist }
+    val list = quotes.filter { it.symbol in watchlist || "${it.exchange}:${it.symbol}" in watchlist }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -414,7 +507,10 @@ private fun WatchlistScreen(quotes: List<Quote>, watchlist: Set<String>, onToggl
     ) {
         item { Text("默认自选 · ${list.size} 个", color = TextMuted, fontSize = 11.sp) }
         if (list.isEmpty()) item { EmptyCard("暂无自选行情，稍后刷新") }
-        items(list, key = { it.symbol }) { quote -> QuoteRow(quote, true, { onToggleWatch(quote.symbol) }) { onSelect(quote) } }
+        items(list, key = { "${it.exchange}:${it.symbol}" }) { quote ->
+            val key = "${quote.exchange}:${quote.symbol}"
+            QuoteRow(quote, true, { onToggleWatch(key) }) { onSelect(quote) }
+        }
     }
 }
 
@@ -472,10 +568,10 @@ private fun QuoteDetailScreen(
     var interval by remember { mutableStateOf("1d") }
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(quote.symbol, interval) {
+    LaunchedEffect(quote.symbol, quote.exchange, interval) {
         loading = true
         try {
-            candles = withContext(Dispatchers.IO) { parseCandles(api.candles("Bearer $token", quote.symbol, interval)) }
+            candles = withContext(Dispatchers.IO) { parseCandles(api.candles("Bearer $token", quote.symbol, interval, quote.exchange)) }
         } catch (e: Exception) {
             error = friendlyError(e)
         } finally {
@@ -567,6 +663,7 @@ private fun QuoteDetailScreen(
                     try {
                         val body = JsonObject().apply {
                             addProperty("symbol", quote.symbol)
+                            addProperty("exchange_code", quote.exchange)
                             addProperty("side", side)
                             addProperty("quantity", quantity)
                             addProperty("order_type", orderType)
@@ -802,11 +899,11 @@ private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>, ba
                 Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("行情连接", color = TextMain, fontWeight = FontWeight.Bold)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("实时（腾讯）", color = TextMuted, fontSize = 12.sp)
+                        Text("实时行情", color = TextMuted, fontSize = 12.sp)
                         Text("$live 个", color = Up)
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("延迟（Yahoo）", color = TextMuted, fontSize = 12.sp)
+                        Text("延迟行情", color = TextMuted, fontSize = 12.sp)
                         Text("$delayed 个", color = Warn)
                     }
                     Text("公开源仅用于模拟参考，不是交易所授权实时行情。", color = TextMuted, fontSize = 10.sp)
@@ -829,7 +926,7 @@ private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>, ba
                 Text("退出登录", color = Down)
             }
         }
-        item { Text("Global Stock Simulator v1.0.0 · 原生 Android", color = TextMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp)) }
+        item { Text("Global Stock Simulator v1.1.0 · 原生 Android", color = TextMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp)) }
     }
 }
 
@@ -841,15 +938,17 @@ private fun EmptyCard(text: String) {
 }
 
 private fun mergeQuotes(quotes: List<Quote>, instruments: List<Instrument>): List<Quote> {
+    fun key(symbol: String, exchange: String) = "${exchange.uppercase(Locale.US)}:${symbol.uppercase(Locale.US)}"
     if (quotes.isEmpty()) {
         return instruments.map { Quote(it.symbol, it.name, it.exchange, it.currency, 0.0, null, "unavailable", "", "") }
     }
-    val bySymbol = quotes.associateBy { it.symbol }
+    val byMarketSymbol = quotes.associateBy { key(it.symbol, it.exchange) }
     val merged = instruments.map { instrument ->
-        bySymbol[instrument.symbol] ?: Quote(instrument.symbol, instrument.name, instrument.exchange, instrument.currency, 0.0, null, "unavailable", "", "")
+        byMarketSymbol[key(instrument.symbol, instrument.exchange)]
+            ?: Quote(instrument.symbol, instrument.name, instrument.exchange, instrument.currency, 0.0, null, "unavailable", "", "")
     }
-    val known = merged.map { it.symbol }.toSet()
-    return merged + quotes.filter { it.symbol !in known }
+    val known = instruments.map { key(it.symbol, it.exchange) }.toSet()
+    return merged + quotes.filter { key(it.symbol, it.exchange) !in known }
 }
 
 private fun formatMoney(minor: Long): String = "¥" + String.format(Locale.US, "%,.2f", minor / 100.0)
@@ -857,26 +956,20 @@ private fun formatPrice(value: Double): String = String.format(Locale.US, "%,.2f
 private fun statusLabel(status: String): String = when (status) {
     "real_time" -> "实时"
     "delayed" -> "延迟"
-    "end_of_day" -> "收盘数据"
-    "unverified" -> "未验证"
     "demo" -> "演示"
     "unavailable" -> "无行情"
-    "stale" -> "已过期"
     else -> status
 }
 private fun statusColor(status: String): Color = when (status) {
     "real_time" -> Up
-    "delayed", "end_of_day" -> Warn
+    "delayed" -> Warn
     "demo" -> Down
-    "unverified", "unavailable", "stale" -> TextMuted
     else -> TextMuted
 }
 private fun dataStatusSummary(quotes: List<Quote>): String {
     val live = quotes.count { it.status == "real_time" }
-    val delayed = quotes.count { it.status == "delayed" || it.status == "end_of_day" }
-    val unverified = quotes.count { it.status == "unverified" }
-    val demo = quotes.count { it.status == "demo" }
-    return "实时 $live · 延迟 $delayed · 未验证 $unverified · 演示 $demo"
+    val delayed = quotes.count { it.status == "delayed" }
+    return "实时 $live · 延迟 $delayed"
 }
 private fun shortTime(value: String): String {
     if (value.isBlank()) return "—"

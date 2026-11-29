@@ -76,11 +76,25 @@ interface GssApi {
     @GET("markets/instruments")
     suspend fun instruments(@Header("Authorization") auth: String, @Query("limit") limit: Int = 200): JsonObject
 
+    @GET("markets/search")
+    suspend fun searchCatalog(
+        @Header("Authorization") auth: String,
+        @Query("q") query: String,
+        @Query("limit") limit: Int = 30
+    ): JsonObject
+
+    @POST("markets/instruments/import")
+    suspend fun importInstrument(
+        @Header("Authorization") auth: String,
+        @Body body: JsonObject
+    ): JsonObject
+
     @GET("markets/candles")
     suspend fun candles(
         @Header("Authorization") auth: String,
         @Query("symbol") symbol: String,
-        @Query("interval") interval: String = "1d"
+        @Query("interval") interval: String = "1d",
+        @Query("exchange") exchange: String? = null
     ): JsonObject
 
     @GET("news/articles")
@@ -216,4 +230,22 @@ fun parseOrders(root: JsonObject): List<OrderItem> = root.items().map { item ->
 fun parseError(element: JsonElement?): String? {
     val objectValue = element as? JsonObject ?: return null
     return objectValue.string("error").ifBlank { null }
+}
+
+
+fun parseImportedQuote(root: JsonObject): Quote {
+    val instrument = root.getAsJsonObject("instrument") ?: JsonObject()
+    val refresh = root.getAsJsonObject("quote_refresh") ?: JsonObject()
+    val quote = refresh.getAsJsonObject("quote") ?: JsonObject()
+    return Quote(
+        symbol = instrument.string("symbol"),
+        name = instrument.string("name"),
+        exchange = instrument.string("exchange_code"),
+        currency = instrument.string("currency"),
+        price = quote.doubleOrNull("price") ?: 0.0,
+        changePct = quote.doubleOrNull("change_pct"),
+        status = quote.string("data_status", "unavailable"),
+        source = quote.string("source"),
+        observedAt = quote.string("observed_at")
+    )
 }

@@ -1,6 +1,7 @@
 """Deterministic cash-equity paper trading. All cash is integer minor units."""
 from decimal import Decimal, ROUND_HALF_UP
-from datetime import datetime, timezone, timedelta
+import os
+from datetime import datetime, timezone
 
 TRADING_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS trading_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -12,33 +13,42 @@ CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id 
 CREATE INDEX IF NOT EXISTS idx_trades_account ON trades(account_id,id DESC);
 '''
 TRUSTED = {'real_time', 'delayed', 'end_of_day'}
-MAX_QUOTE_AGE = {
-    'real_time': timedelta(minutes=15),
-    'delayed': timedelta(hours=36),
-    'end_of_day': timedelta(days=7),
-}
-
-
-def _validate_quote_freshness(quote, now=None):
-    status = quote['data_status']
-    max_age = MAX_QUOTE_AGE.get(status)
-    if max_age is None:
-        raise ValueError('Untrusted quote status; demo/test/unverified quotes cannot be used in normal trading')
-    raw = str(quote['observed_at']).replace('Z', '+00:00')
-    observed = datetime.fromisoformat(raw)
-    if observed.tzinfo is None:
-        observed = observed.replace(tzinfo=timezone.utc)
-    current = now or datetime.now(timezone.utc)
-    age = current - observed.astimezone(timezone.utc)
-    if age < timedelta(minutes=-5):
-        raise ValueError('Quote timestamp is in the future; order not accepted')
-    if age > max_age:
-        raise ValueError('Quote is stale; refresh market data before placing an order')
 def init_trading(db):
     with db.connect() as c: c.executescript(TRADING_SCHEMA)
 def _minor(price):
     return int((Decimal(str(price))*100).quantize(Decimal('1'), rounding=ROUND_HALF_UP))
-def submit_order(db, user_id, symbol, side, quantity, order_type='market', limit_price=None, allow_demo=False):
+
+def _quote_age_seconds(quote):
+    ages = []
+    for field in ('received_at', 'observed_at'):
+        try:
+            value = quote[field]
+        except (KeyError, IndexError, TypeError):
+            value = None
+        if not value:
+            continue
+        try:
+            stamp = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            ages.append(max(0.0, (datetime.now(timezone.utc) - stamp.astimezone(timezone.utc)).total_seconds()))
+        except (TypeError, ValueError):
+            return None
+    return max(ages) if ages else None
+
+
+def _max_quote_age(status):
+    env_key, default = {
+        'real_time': ('GSS_REALTIME_MAX_AGE_SECONDS', 3600),
+        'delayed': ('GSS_DELAYED_MAX_AGE_SECONDS', 86400),
+        'end_of_day': ('GSS_EOD_MAX_AGE_SECONDS', 604800),
+        'demo': ('GSS_DEMO_MAX_AGE_SECONDS', 86400),
+    }.get(status, ('GSS_UNTRUSTED_MAX_AGE_SECONDS', 0))
+    try:
+        return max(0, int(os.getenv(env_key, str(default))))
+    except ValueError:
+        return default
+def submit_order(db, user_id, symbol, side, quantity, order_type='market', limit_price=None, allow_demo=False, exchange_code=None):
     side, order_type = str(side).lower(), str(order_type).lower()
     if side not in ('buy','sell') or order_type not in ('market','limit'): raise ValueError('Invalid side or order_type')
     if isinstance(quantity,bool) or not isinstance(quantity,int) or quantity<1 or quantity>10000000: raise ValueError('quantity must be an integer from 1 to 10000000')
@@ -51,15 +61,20 @@ def submit_order(db, user_id, symbol, side, quantity, order_type='market', limit
         account_sql='SELECT * FROM virtual_accounts WHERE user_id=?'
         if db.is_postgres: account_sql += ' FOR UPDATE'
         acct=c.execute(account_sql,(user_id,)).fetchone()
-        inst=c.execute('SELECT * FROM instruments WHERE symbol=? AND is_active=1 ORDER BY id LIMIT 1',(symbol.upper(),)).fetchone()
+        if exchange_code:
+            inst=c.execute('SELECT * FROM instruments WHERE symbol=? AND exchange_code=? AND is_active=1 ORDER BY id LIMIT 1',(symbol.upper(),str(exchange_code).upper())).fetchone()
+        else:
+            inst=c.execute('SELECT * FROM instruments WHERE symbol=? AND is_active=1 ORDER BY id LIMIT 1',(symbol.upper(),)).fetchone()
         if not acct: raise LookupError('Account not found')
         if not inst: raise LookupError('Instrument not found')
         q=c.execute('SELECT * FROM market_quotes WHERE instrument_id=? ORDER BY id DESC LIMIT 1',(inst['id'],)).fetchone()
         if not q: raise ValueError('No quote available; order not accepted')
-        if q['data_status'] == 'demo' and allow_demo:
-            pass
-        else:
-            _validate_quote_freshness(q)
+        if q['data_status'] not in TRUSTED and not (allow_demo and q['data_status']=='demo'):
+            raise ValueError('Untrusted quote status; demo/test quotes cannot be used in normal trading')
+        age = _quote_age_seconds(q)
+        max_age = _max_quote_age(q['data_status'])
+        if age is None or max_age <= 0 or age > max_age:
+            raise ValueError('Quote is stale or has no trusted receive timestamp; refresh market data before trading')
         execution_quote = q['ask'] if side=='buy' and q['ask'] is not None else (q['bid'] if side=='sell' and q['bid'] is not None else q['price'])
         price=Decimal(str(execution_quote))
         if price<=0: raise ValueError('Invalid quote price')

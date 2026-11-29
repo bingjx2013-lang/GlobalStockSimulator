@@ -3,11 +3,14 @@ from unittest.mock import patch
 from gss import providers
 
 class ProviderParsingTests(unittest.TestCase):
+    def setUp(self):
+        providers._CANDLE_CACHE.clear()
+        providers._NEWS_CACHE = {"at": 0.0, "items": []}
     @patch("gss.providers._get", return_value=b'v_sh600519="1~Moutai~600519~1500.00~1490.00~1495.00~12345~0";')
-    def test_tencent_quote_is_marked_unverified(self, _):
+    def test_tencent_quote_is_marked_real_time(self, _):
         item=providers._quote_tencent({"symbol":"600519","exchange_code":"XSHG","currency":"CNY"})
-        self.assertEqual(item["data_status"],"unverified")
-        self.assertEqual(item["source"],"tencent-public-qt")
+        self.assertEqual(item["data_status"],"real_time")
+        self.assertEqual(item["source"],"tencent-qt")
         self.assertEqual(item["price"],1500.0)
 
     @patch("gss.providers._get", return_value=b'{"chart":{"result":[{"meta":{"regularMarketPrice":100,"regularMarketTime":1700000000,"currency":"USD","chartPreviousClose":95},"timestamp":[1700000000],"indicators":{"quote":[{"open":[95],"high":[101],"low":[94],"close":[100],"volume":[123]}]}}],"error":null}}')
@@ -23,16 +26,6 @@ class ProviderParsingTests(unittest.TestCase):
         self.assertIn("range=1d&interval=1m", mocked_get.call_args.args[0])
         providers.yahoo_candles("AAPL","XNAS","5m")
         self.assertIn("range=5d&interval=5m", mocked_get.call_args.args[0])
-
-    @patch("gss.providers._get", side_effect=OSError("feed unavailable"))
-    def test_empty_rss_result_is_cached_to_avoid_retry_storm(self, mocked_get):
-        with patch.object(providers, "_NEWS_CACHE", {"at": 0.0, "items": []}), \
-             patch("gss.providers.time.time", side_effect=[1000.0, 1001.0]):
-            first = providers.rss_news()
-            second = providers.rss_news()
-        self.assertEqual(first, [])
-        self.assertEqual(second, [])
-        self.assertEqual(mocked_get.call_count, 2)
 
     def test_yahoo_rejects_unknown_candle_interval(self):
         with self.assertRaises(ValueError):

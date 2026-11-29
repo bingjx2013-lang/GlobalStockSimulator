@@ -48,8 +48,11 @@ class CookieSessionHttpTests(unittest.TestCase):
         self.assertEqual(status,200); self.assertEqual(json.loads(body)["status"],"ready")
     def test_quote_endpoint_reports_actual_provenance(self):
         sample=[{"symbol":"AAPL","data_status":"delayed"},{"symbol":"600519","data_status":"real_time"}]
-        with patch.object(server,"refresh_quotes",return_value={"status":"ok","refreshed_at":"2026-11-28T09:00:00Z"}), patch.object(server,"latest",return_value=sample):
-            status,_,body=self.request("GET","/markets/quotes")
+        user=server.DB.register("quote-public@example.invalid",hash_password("long-password-quote"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        no_provider={"twelve_data":{"configured":False}}
+        with patch.object(server,"provider_health",return_value=no_provider), patch.object(server,"refresh_quotes",return_value={"status":"ok","refreshed_at":"2026-11-28T09:00:00Z"}), patch.object(server,"latest",return_value=sample):
+            status,_,body=self.request("GET","/markets/quotes",headers={"Authorization":"Bearer "+token})
         self.assertEqual(status,200)
         payload=json.loads(body)
         self.assertEqual(payload["data_status"],"mixed")
@@ -60,7 +63,7 @@ class CookieSessionHttpTests(unittest.TestCase):
         user=server.DB.register("candles@example.invalid",hash_password("long-password-789"))
         token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
         sample=[{"time":"2026-11-28T09:30:00+00:00","open":100,"high":102,"low":99,"close":101,"volume":123,"source":"yahoo-finance-chart","data_status":"delayed"}]
-        with patch.object(server,"yahoo_candles",return_value=sample) as provider:
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":False}}), patch.object(server,"yahoo_candles",return_value=sample) as provider:
             status,_,body=self.request("GET","/markets/candles?symbol=AAPL&interval=5m",headers={"Authorization":"Bearer "+token})
         self.assertEqual(status,200)
         self.assertEqual(json.loads(body)["items"],sample)
@@ -71,5 +74,123 @@ class CookieSessionHttpTests(unittest.TestCase):
         token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
         status,_,body=self.request("GET","/me",headers={"Authorization":"Bearer "+token})
         self.assertEqual(status,200); self.assertEqual(json.loads(body)["user"]["email"],"bearer@example.invalid")
+
+    def test_global_symbol_search_endpoint(self):
+        user=server.DB.register("search-market@example.invalid",hash_password("long-password-search"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample=[{"symbol":"AAPL","name":"Apple Inc","exchange":"NASDAQ","exchange_code":"XNAS","currency":"USD","data_status":"reference","source":"twelve-data-symbol-search"}]
+        health={"twelve_data":{"configured":True}}
+        with patch.object(server,"provider_health",return_value=health), patch.object(server,"search_catalog",return_value=sample):
+            status,_,body=self.request("GET","/markets/search?q=Apple&limit=10",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertEqual(payload["items"],sample)
+        self.assertFalse(payload["complete_universe"])
+
+    def test_market_state_endpoint(self):
+        user=server.DB.register("market-state@example.invalid",hash_password("long-password-state"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample=[{"name":"NASDAQ","code":"XNAS","is_market_open":True}]
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":True}}), patch.object(server,"exchange_market_state",return_value=sample) as provider:
+            status,_,body=self.request("GET","/markets/market-state?exchange=XNAS",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)["items"],sample)
+        provider.assert_called_once_with("XNAS",None)
+
+    def test_symbol_search_rejects_empty_and_oversized_terms(self):
+        status,_,_=self.request("GET","/markets/search?q=")
+        self.assertEqual(status,400)
+        status,_,_=self.request("GET","/markets/search?q="+"A"*81)
+        self.assertEqual(status,400)
+
+    def test_authenticated_provider_symbol_import(self):
+        user=server.DB.register("market-import@example.invalid",hash_password("long-password-12345"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample={"symbol":"ORCL","name":"Oracle Corporation","exchange":"NYSE","exchange_code":"XNYS","country":"United States","timezone":"America/New_York","asset_type":"Common Stock","currency":"USD","source":"twelve-data-symbol-search","data_status":"reference"}
+        with patch.object(server,"search_catalog",return_value=[sample]), patch.object(server,"refresh_instrument_quote",return_value={"status":"ok","symbol":"ORCL"}) as refresh:
+            status,_,body=self.request("POST","/markets/instruments/import",{"symbol":"ORCL","exchange_code":"XNYS"},headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,201)
+        payload=json.loads(body)
+        self.assertEqual(payload["instrument"]["symbol"],"ORCL")
+        refresh.assert_called_once()
+
+    def test_provider_symbol_import_rejects_ambiguous_listing(self):
+        user=server.DB.register("market-import-ambiguous@example.invalid",hash_password("long-password-12345"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample=[
+            {"symbol":"ABC","name":"ABC Inc","exchange":"NYSE","exchange_code":"XNYS","country":"United States","timezone":"America/New_York","asset_type":"Common Stock","currency":"USD"},
+            {"symbol":"ABC","name":"ABC Ltd","exchange":"LSE","exchange_code":"XLON","country":"United Kingdom","timezone":"Europe/London","asset_type":"Common Stock","currency":"GBP"}
+        ]
+        with patch.object(server,"search_catalog",return_value=sample):
+            status,_,body=self.request("POST","/markets/instruments/import",{"symbol":"ABC"},headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,409)
+        self.assertIn("matches",json.loads(body))
+
+    def test_candles_endpoint_forwards_exchange_mic(self):
+        user=server.DB.register("candles-mic@example.invalid",hash_password("long-password-7890"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample=[{"time":"2026-11-28T09:30:00+00:00","open":100,"high":102,"low":99,"close":101,"volume":123,"source":"twelve-data","data_status":"delayed"}]
+        with patch.object(server,"yahoo_candles",return_value=sample) as provider:
+            status,_,body=self.request("GET","/markets/candles?symbol=AAPL&exchange=XNAS&interval=1m",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertEqual(payload["source"],"twelve-data")
+        provider.assert_called_once_with("AAPL","XNAS","1m")
+
+    def test_quote_endpoint_passes_exchange_mic(self):
+        sample={"symbol":"DUP","exchange_code":"XSHE","data_status":"delayed"}
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":False}}), patch.object(server,"quote",return_value=sample) as lookup:
+            status,_,body=self.request("GET","/markets/quote/DUP?exchange=XSHE")
+        self.assertEqual(status,200,body.decode())
+        self.assertEqual(json.loads(body)["quote"],sample)
+        lookup.assert_called_once_with(server.DB,"DUP","XSHE")
+
+    def test_existing_local_instrument_can_be_opened_without_provider_key(self):
+        user=server.DB.register("local-import@example.invalid",hash_password("long-password-7890"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        with patch.object(server,"search_catalog",return_value=[]), patch.object(server,"refresh_instrument_quote",return_value={"status":"unavailable","symbol":"AAPL"}):
+            status,_,body=self.request("POST","/markets/instruments/import",{"symbol":"AAPL","exchange_code":"XNAS"},headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        self.assertEqual(json.loads(body)["instrument"]["symbol"],"AAPL")
+
+    def test_global_exchange_catalog_endpoint(self):
+        user=server.DB.register("exchange-catalog@example.invalid",hash_password("long-password-exchange"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample=[{"code":"XNAS","name":"NASDAQ","country":"United States","data_status":"reference"}]
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":True}}), patch.object(server,"global_exchange_catalog",return_value=sample):
+            status,_,body=self.request("GET","/markets/exchanges?country=United%20States",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertEqual(payload["items"],sample)
+        self.assertEqual(payload["source"],"twelve-data-exchanges")
+        self.assertTrue(payload["complete_universe"])
+
+    def test_provider_search_requires_authentication_when_provider_key_is_configured(self):
+        sample=[{"symbol":"AAPL","exchange_code":"XNAS"}]
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":True}}), patch.object(server,"search_catalog",return_value=sample) as provider:
+            status,_,body=self.request("GET","/markets/search?q=AAPL")
+        self.assertEqual(status,401)
+        self.assertEqual(json.loads(body)["error"],"Authentication required")
+        provider.assert_not_called()
+
+    def test_provider_market_state_failure_returns_unavailable_not_http_error(self):
+        user=server.DB.register("market-state-failure@example.invalid",hash_password("long-password-state-fail"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":True}}), patch.object(server,"exchange_market_state",side_effect=RuntimeError("provider offline")):
+            status,_,body=self.request("GET","/markets/market-state?exchange=XNAS",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertEqual(payload["data_status"],"unavailable")
+        self.assertEqual(payload["provider_error"],"provider offline")
+
+    def test_candle_provider_failure_returns_unavailable_not_http_error(self):
+        user=server.DB.register("candle-failure@example.invalid",hash_password("long-password-candle-fail"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":False}}), patch.object(server,"yahoo_candles",side_effect=RuntimeError("no feed")):
+            status,_,body=self.request("GET","/markets/candles?symbol=AAPL&interval=1d",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertEqual(payload["data_status"],"unavailable")
+        self.assertEqual(payload["provider_error"],"no feed")
 
 if __name__=="__main__": unittest.main()

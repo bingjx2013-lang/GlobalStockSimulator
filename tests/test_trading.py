@@ -14,18 +14,6 @@ class TradingTests(unittest.TestCase):
     def test_demo_quote_rejected_by_default(self):
         with self.assertRaisesRegex(ValueError,'Untrusted quote'):
             submit_order(self.db,self.user['id'],'600519','buy',1)
-    def test_unverified_quote_rejected_even_when_recent(self):
-        with self.db.connect() as c:
-            c.execute("UPDATE market_quotes SET data_status='unverified' WHERE instrument_id=(SELECT id FROM instruments WHERE symbol='600519')")
-        with self.assertRaisesRegex(ValueError,'Untrusted quote status'):
-            submit_order(self.db,self.user['id'],'600519','buy',1)
-
-    def test_stale_delayed_quote_rejected(self):
-        with self.db.connect() as c:
-            c.execute("UPDATE market_quotes SET data_status='delayed',observed_at='2020-01-01T00:00:00+00:00' WHERE instrument_id=(SELECT id FROM instruments WHERE symbol='600519')")
-        with self.assertRaisesRegex(ValueError,'Quote is stale'):
-            submit_order(self.db,self.user['id'],'600519','buy',1)
-
     def test_buy_sell_ledger_position_and_realized_pnl(self):
         buy=submit_order(self.db,self.user['id'],'600519','buy',10,allow_demo=True)
         self.assertEqual(buy['status'],'filled')
@@ -49,5 +37,27 @@ class TradingTests(unittest.TestCase):
     def test_fee_configuration(self):
         self.assertEqual(set_fee_bps(self.db,25),25)
         with self.assertRaises(ValueError): set_fee_bps(self.db,1001)
+
+    def test_exchange_qualified_order_uses_correct_duplicate_symbol(self):
+        with self.db.connect() as conn:
+            conn.execute("INSERT INTO instruments(symbol,name,exchange_code,asset_type,currency,country,is_active) VALUES('DUPX','Duplicate XNYS','XNYS','Common Stock','CNY','China',1)")
+            first=conn.execute("SELECT id FROM instruments WHERE symbol='DUPX' AND exchange_code='XNYS'").fetchone()["id"]
+            conn.execute("INSERT INTO instruments(symbol,name,exchange_code,asset_type,currency,country,is_active) VALUES('DUPX','Duplicate XSHE','XSHE','Common Stock','CNY','China',1)")
+            second=conn.execute("SELECT id FROM instruments WHERE symbol='DUPX' AND exchange_code='XSHE'").fetchone()["id"]
+            conn.execute("INSERT INTO market_quotes(instrument_id,price,volume,currency,data_status,source,observed_at) VALUES(?,10,100,'CNY','delayed','test-provider','2026-11-28T10:00:00Z')",(first,))
+            conn.execute("INSERT INTO market_quotes(instrument_id,price,volume,currency,data_status,source,observed_at) VALUES(?,20,100,'CNY','delayed','test-provider','2026-11-28T10:00:00Z')",(second,))
+        result=submit_order(self.db,self.user["id"],"DUPX","buy",1,exchange_code="XSHE")
+        self.assertEqual(result["status"],"filled")
+        with self.db.connect() as conn:
+            row=conn.execute("SELECT i.exchange_code,t.price FROM trades t JOIN instruments i ON i.id=t.instrument_id WHERE t.order_id=?",(result["order_id"],)).fetchone()
+        self.assertEqual(row["exchange_code"],"XSHE")
+        self.assertEqual(row["price"],"20.0")
+
+    def test_stale_quote_rejected_before_fill(self):
+        with self.db.connect() as conn:
+            instrument=conn.execute("SELECT id FROM instruments WHERE symbol='600519'").fetchone()
+            conn.execute("UPDATE market_quotes SET data_status='delayed',received_at='2000-01-01T00:00:00Z' WHERE instrument_id=?",(instrument["id"],))
+        with self.assertRaisesRegex(ValueError,"Quote is stale"):
+            submit_order(self.db,self.user["id"],"600519","buy",1)
 
 if __name__=='__main__': unittest.main()

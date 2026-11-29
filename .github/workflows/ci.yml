@@ -1,9 +1,9 @@
 name: Python CI
 on:
   push:
-    branches: [main, 'release/**']
+    branches: [main, 'release/**', 'feature/**']
   pull_request:
-    branches: [main]
+    branches: [main, 'release/**', 'feature/**']
 jobs:
   tests:
     runs-on: ubuntu-latest
@@ -71,7 +71,7 @@ jobs:
       - name: Upload Android debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: GlobalStockSimulator-v1.0.0-android-debug
+          name: GlobalStockSimulator-v1.1.0-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30

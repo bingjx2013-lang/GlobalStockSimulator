@@ -51,10 +51,66 @@ def latest(db,limit=100):
         return [dict(r) for r in c.execute("""SELECT q.*,i.symbol,i.name,i.exchange_code FROM market_quotes q
         JOIN (SELECT instrument_id,MAX(id) max_id FROM market_quotes GROUP BY instrument_id) x ON x.max_id=q.id
         JOIN instruments i ON i.id=q.instrument_id ORDER BY i.exchange_code,i.symbol LIMIT ?""",(min(max(int(limit),1),500),))]
-def quote(db,symbol):
+def quote(db,symbol,exchange=None):
     with db.connect() as c:
-        r=c.execute("""SELECT q.*,i.symbol,i.name,i.exchange_code FROM market_quotes q JOIN instruments i ON i.id=q.instrument_id
-        WHERE i.symbol=? ORDER BY q.id DESC LIMIT 1""",(symbol.upper(),)).fetchone()
+        sql="""SELECT q.*,i.symbol,i.name,i.exchange_code FROM market_quotes q JOIN instruments i ON i.id=q.instrument_id
+        WHERE i.symbol=?"""
+        args=[symbol.upper()]
+        if exchange:
+            sql+=" AND i.exchange_code=?";args.append(exchange.upper())
+        sql+=" ORDER BY q.id DESC LIMIT 1"
+        r=c.execute(sql,args).fetchone()
         return dict(r) if r else None
 def sources(db):
     with db.connect() as c: return [dict(r) for r in c.execute("SELECT * FROM data_sources ORDER BY id")]
+
+
+def upsert_discovered_instruments(db, items):
+    """Persist verified provider symbol-search results for quotes and paper trading."""
+    accepted = []
+    with db.connect() as c:
+        for item in items:
+            symbol = str(item.get("symbol") or "").strip().upper()
+            mic = str(item.get("exchange_code") or "").strip().upper()
+            name = str(item.get("name") or symbol).strip()
+            currency = str(item.get("currency") or "").strip().upper()
+            country = str(item.get("country") or "").strip()
+            timezone_name = str(item.get("timezone") or "UTC").strip()
+            exchange_name = str(item.get("exchange") or mic).strip()
+            raw_type = str(item.get("asset_type") or "Common Stock").strip()
+            if not symbol or len(symbol) > 32 or len(mic) != 4 or not mic.isalpha():
+                continue
+            if len(currency) != 3 or not currency.isalpha():
+                continue
+            if not country:
+                country = "Unknown"
+            exchange = c.execute("SELECT code FROM exchanges WHERE code=?", (mic,)).fetchone()
+            if not exchange:
+                c.execute(
+                    "INSERT INTO exchanges(code,name,country,timezone,currency,status) VALUES(?,?,?,?,?,'provider_catalog')",
+                    (mic, exchange_name, country, timezone_name, currency),
+                )
+            existing = c.execute(
+                "SELECT id FROM instruments WHERE exchange_code=? AND symbol=?", (mic, symbol)
+            ).fetchone()
+            if existing:
+                instrument_id = existing["id"]
+                c.execute(
+                    "UPDATE instruments SET name=?,asset_type=?,currency=?,country=?,is_active=1 WHERE id=?",
+                    (name, raw_type, currency, country, instrument_id),
+                )
+            else:
+                c.execute(
+                    "INSERT INTO instruments(symbol,name,exchange_code,asset_type,currency,country,is_active) VALUES(?,?,?,?,?,?,1)",
+                    (symbol, name, mic, raw_type, currency, country),
+                )
+                row = c.execute(
+                    "SELECT id FROM instruments WHERE exchange_code=? AND symbol=?", (mic, symbol)
+                ).fetchone()
+                instrument_id = row["id"]
+            accepted.append({
+                "id": instrument_id, "symbol": symbol, "name": name,
+                "exchange_code": mic, "currency": currency, "country": country,
+                "asset_type": raw_type, "source": "twelve-data-symbol-search",
+            })
+    return accepted

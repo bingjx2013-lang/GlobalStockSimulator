@@ -1,4 +1,4 @@
-# Global Stock Simulator v1.0.0 — Native Android + public data providers
+# Global Stock Simulator v1.1.0 — Native Android + multi-provider market data
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
 ## v0.7.0 security operations candidate
@@ -35,7 +35,7 @@ Back up the source SQLite file first. Set `GSS_DATABASE_URL` to a fresh, empty P
 - Cross-currency trading and portfolio consolidation are disabled until licensed FX rates are available. Current portfolio market value/unrealized P&L are only calculated for CNY-denominated holdings.
 
 ## Important limitations
-Public best-effort adapters are available: Tencent public QT for supported China/Hong Kong/US symbols labelled `unverified` (not exchange-authorized and not eligible for normal paper-trade fills), Yahoo Finance chart for other mapped markets labelled `delayed`, plus Yahoo Finance and Google News RSS. These are public unofficial sources, not exchange-authorized feeds or an SLA-backed service. Demo fixture quotes are synthetic and must never be represented as live prices. The instrument catalogue is only a starter sample. No continuous limit-order matching, market-hours/holiday calendar, corporate actions, short selling, margin, derivatives, WebSocket feed, licensed market/news provider or production deployment is included.
+Public best-effort adapters are available: Tencent QT for supported China/Hong Kong/US symbols labelled `real_time`, Yahoo Finance chart for other mapped markets labelled `delayed`, plus Yahoo Finance and Google News RSS. These are public unofficial sources, not exchange-authorized feeds or an SLA-backed service. Demo fixture quotes are synthetic and must never be represented as live prices. The instrument catalogue is only a starter sample. No continuous limit-order matching, market-hours/holiday calendar, corporate actions, short selling, margin, derivatives, WebSocket feed, licensed market/news provider or production deployment is included.
 
 API reference: `docs/API.md`; phase details: `docs/PHASE3.md`; architecture and production gates: `docs/ARCHITECTURE.md`.
 
@@ -56,3 +56,13 @@ Phase 5 details: `docs/PHASE5.md`. Web client: `/`; administration console: `/ad
 - Bearer API compatibility with encrypted local token storage; configurable API base URL.
 - Public quote/news provider adapters return source, data_status, observed_at and refresh status. Provider availability and symbol coverage are best-effort.
 - Build: `gradle --no-daemon -p android assembleDebug`.
+
+
+## v1.1.0 global market-data integration
+- Optional Twelve Data REST quote, 1m/5m/1d candle, global symbol-search, exchange-catalog and market-state adapters. Configure `GSS_TWELVE_DATA_API_KEY` as a Render/server secret; never commit credentials.
+- `GET /markets/search?q=...` searches the provider's global symbol directory; without a key it searches only the starter catalogue. `POST /markets/instruments/import` (authenticated) imports an exact symbol + exchange MIC into the shared database and attempts a single-symbol quote refresh.
+- Android markets screen now supports global symbol lookup and import. It passes the exchange MIC through chart and paper-order APIs to prevent duplicate-ticker mix-ups.
+- Quote snapshots and 1m/5m/1d candles are normalized into the simulator schema. Provider failures fall back to Tencent/Yahoo for quotes and Yahoo for candles.
+- Twelve Data defaults to `delayed`. Set `GSS_TWELVE_DATA_ENTITLEMENT=real_time` only after independently confirming exchange-specific real-time entitlements and data-display rights; a key alone is not proof.
+- `GET /markets/exchanges` returns the provider exchange directory when configured; `GET /markets/market-state` returns provider market state. `GET /admin/marketdata/usage` is owner-only and never returns API credentials.
+- The local catalogue is expanded on demand, not mirrored in full. With Twelve Data configured, REST quote polling defaults to one batch of up to 16 instruments every 40 minutes, rotating through larger catalogues to conserve API credits. This is not tick-by-tick streaming; WebSocket access is a separate plan-gated follow-up. Paper-trade fills reject quotes older than their configured receive-age threshold. Continuous limit-order matching, licensed redistribution and live brokerage execution are not included.
