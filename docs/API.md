@@ -1,4 +1,4 @@
-# Global Stock Simulator API v1.0.0
+# Global Stock Simulator API v1.1.0
 Base URL `http://127.0.0.1:8080`; JSON; protected routes require `Authorization: Bearer <token>`.
 
 - `GET /health` — public health/version status.
@@ -62,3 +62,12 @@ Android project: `android/` (Kotlin + Jetpack Compose Material 3, JDK 17, compil
 
 Design system: deep navy institutional-finance layout, cyan accent, compact data tables, restrained status colors and responsive mobile breakpoints. The same-origin clients are a functional development UI, not a final audited production frontend.
 \n\n## v1.0.0 provider response semantics\n\n- Quote and candle records carry source and `data_status`; public provider records are not exchange-authorized.\n- Tencent public QT data is labelled `unverified` because exchange entitlement and redistribution rights are not established; it is rejected for normal paper-trade fills. Yahoo Finance data is `delayed`; synthetic fixtures remain `demo`.\n- News RSS records preserve `canonical_url`, provider source, `published_at`, `observed_at` and `data_status=delayed`. RSS fetch results are cached for five minutes.\n- Candle fallback supports `1m` (Yahoo 1-day range), `5m` (5-day range) and `1d` (1-month range); Yahoo availability and intraday history limits apply.\n
+
+## v1.1.0 latest-available quotes
+
+- `GET /markets/quotes` — refreshes a conservative batch and returns current stored quote snapshots. When Twelve Data is configured, the route requires a Bearer token or valid web session. The response includes `data_status`, `source`, `observed_at`, `refresh` and safe `provider_health` details.
+- `GET /markets/providers` — returns provider configuration and entitlement diagnostics without returning credentials. Provider-backed calls require authentication when the Twelve Data key is configured.
+- Twelve Data `/quote` requests are qualified by the instrument's four-character MIC code. The API key is sent in the `Authorization: apikey …` header, never in the URL.
+- Default status is `delayed`. `real_time` is only permitted when both `GSS_TWELVE_DATA_ENTITLEMENT=real_time` and `GSS_TWELVE_DATA_REALTIME_ENTITLEMENT_VERIFIED=true` are set after verifying the exact exchange entitlement and display rights.
+- Default polling is 5 quotes every 900 seconds; the batch rotates through active starter instruments. Configure `GSS_TWELVE_DATA_POLL_SECONDS` and `GSS_TWELVE_DATA_MAX_QUOTES_PER_REFRESH` only after reviewing the vendor plan and quota.
+- REST polling is not a WebSocket stream. A successful API key or response does not prove permission to display or redistribute real-time exchange data.

@@ -34,6 +34,35 @@ class ProviderParsingTests(unittest.TestCase):
         self.assertEqual(second, [])
         self.assertEqual(mocked_get.call_count, 2)
 
+    @patch("gss.providers.twelvedata.configured", return_value=True)
+    @patch("gss.providers.twelvedata.quote", return_value={
+        "price": 200.0, "bid": None, "ask": None, "volume": 123.0,
+        "change_pct": 1.5, "currency": "USD", "data_status": "delayed",
+        "source": "twelve-data", "observed_at": "2026-11-29T01:00:00+00:00"
+    })
+    def test_twelve_data_is_preferred_over_unverified_public_fallback(self, quote_mock, _):
+        row = {"symbol": "AAPL", "exchange_code": "XNAS", "currency": "USD"}
+        actual_row, item, error = providers._fetch_one(row)
+        self.assertEqual(actual_row, row)
+        self.assertEqual(item["source"], "twelve-data")
+        self.assertEqual(item["data_status"], "delayed")
+        self.assertIsNone(error)
+
+    @patch.dict("os.environ", {
+        "GSS_TWELVE_DATA_API_KEY": "test-key",
+        "GSS_TWELVE_DATA_POLL_SECONDS": "900",
+        "GSS_TWELVE_DATA_MAX_QUOTES_PER_REFRESH": "5"
+    })
+    def test_twelve_data_polling_budget_is_conservative(self):
+        self.assertEqual(providers._quote_refresh_ttl(), 900)
+        self.assertEqual(providers._quote_batch_limit(), 5)
+
+    @patch.dict("os.environ", {"GSS_TWELVE_DATA_API_KEY": "do-not-return"})
+    def test_provider_health_never_exposes_api_key(self):
+        value = providers.provider_health()
+        self.assertTrue(value["twelve_data"]["configured"])
+        self.assertNotIn("do-not-return", repr(value))
+
     def test_yahoo_rejects_unknown_candle_interval(self):
         with self.assertRaises(ValueError):
             providers.yahoo_candles("AAPL","XNAS","15m")
