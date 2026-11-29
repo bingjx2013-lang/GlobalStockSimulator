@@ -1,4 +1,4 @@
-# Global Stock Simulator API v1.1.0
+# Global Stock Simulator API v1.2.0
 Base URL `http://127.0.0.1:8080`; JSON; protected routes require `Authorization: Bearer <token>`.
 
 - `GET /health` — public health/version status.
@@ -102,3 +102,26 @@ The provider's exchange list includes symbols and exchanges allowed by the accou
 When Twelve Data is configured, provider-backed catalog search, exchange catalog, exchange market state, quotes and candles require an authenticated user session or Bearer token. Provider endpoints are throttled per client IP by `GSS_PROVIDER_API_PER_MINUTE` (default 20 requests/minute); the normal API limiter still applies. Local starter-catalog search and exchange-list fallback remain available without a vendor key.
 
 Candle responses are cached by symbol, exchange MIC and interval (45 seconds for 1m, 120 seconds for 5m, and 900 seconds for 1d). Single-instrument import quote refresh has a 60-second cooldown. Owner-only API usage diagnostics are cached for 10 minutes. These controls reduce accidental quota exhaustion but do not replace vendor-plan limits or a production distributed cache.
+
+
+# Phase 6 — Pro market terminal and detailed market data (v1.2.0)
+
+All market-detail routes below require an authenticated Bearer token when a Twelve Data key is configured. Supply the exact exchange MIC so duplicate tickers cannot be confused.
+
+- `GET /markets/snapshot?symbol=AAPL&exchange=XNAS` — one-instrument snapshot and refresh. Returns instrument identity, the latest quote and available provider fields: price, bid/ask, day open/high/low, previous close, volume, average volume, 52-week range, source, data status, observed timestamp and server receive timestamp. A provider failure returns an unavailable state and error detail, not a fabricated quote.
+- `GET /markets/candles?symbol=AAPL&exchange=XNAS&interval=1d` — chronological OHLCV series. Supported Twelve Data mappings are 1m, 5m, 15m, 30m, 1h, 4h, 1d and 1w; Yahoo fallback is limited to its supported intervals. Unsupported intervals are returned unavailable and are never silently substituted.
+- `GET /markets/technicals?symbol=AAPL&exchange=XNAS&interval=1d&indicator=rsi&period=14` — on-demand indicator series. Allow-listed indicators: `sma`, `ema`, `rsi`, `macd`, `bbands`, `atr`, `adx`, `obv`, and `vwap`. Response includes the provider series, source, data status, observation timestamp and availability. Provider plan/endpoint errors produce `available=false`.
+- `GET /markets/fundamentals?symbol=AAPL&exchange=XNAS&type=profile` — on-demand company datasets. Supported types: `profile`, `statistics`, `income_statement`, `balance_sheet`, `cash_flow`, `dividends`, `earnings`, `recommendations`, and `price_target`. Statements accept `period=quarterly|annual` and `limit=1..20`. Data is cached by endpoint/query; source, availability and provider error are preserved. Availability is dependent on vendor plan, exchange and instrument coverage.
+- `GET /markets/depth?symbol=AAPL&exchange=XNAS` — best bid/ask snapshot only when the quote provider supplies bid/ask. `level2_supported=false` is always explicit in this release; sizes are null and no order-book queue is invented. This endpoint is not a full Level 2 order book.
+- `GET /markets/movers?direction=gainers&limit=20` or `direction=losers` — rank by change percentage only among locally imported instruments with a latest quote. Returns `complete_universe=false`; it is not a full exchange-wide or global ranking.
+- `GET /markets/quotes`, `GET /markets/quote/{symbol}?exchange=XNAS`, `GET /markets/exchanges`, `GET /markets/search`, and `GET /markets/market-state` remain available from earlier phases.
+
+The Android market detail screen uses these routes for quote summary, candlestick OHLC/volume visualization, MA overlays, selected-candle values, technical indicator series, company profile/statistics and financial tabs. Local MA/RSI summaries are labelled as calculations from retrieved candle data; they are not a provider recommendation or a trading signal.
+
+## Data integrity limits
+
+- Twelve Data quote status defaults to `delayed`. Set `GSS_TWELVE_DATA_ENTITLEMENT=real_time` only after verifying exchange-specific real-time entitlement and display rights with the provider.
+- Tencent public QT remains `unverified` and display-only; Yahoo Finance remains `delayed`. Unverified data cannot be used for ordinary simulated fills.
+- No full Level 2 order book, depth-by-price queue, order-by-order tape, exchange-authorized live depth, broker execution, or WebSocket streaming is enabled in v1.2.0.
+- Fundamentals and technical indicators may be unavailable under the current provider plan. The API and client show an explicit unavailable state rather than filling gaps with sample values.
+- Market movers cover only locally imported instruments; they do not represent a complete global market universe.
