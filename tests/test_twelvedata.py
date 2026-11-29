@@ -41,7 +41,7 @@ class TwelveDataAdapterTests(unittest.TestCase):
     def test_unsupported_interval_rejected(self):
         with patch.dict(os.environ, {"GSS_TWELVE_DATA_API_KEY": "test-key"}):
             with self.assertRaises(ValueError):
-                twelvedata.candles("AAPL", "XNAS", "15m")
+                twelvedata.candles("AAPL", "XNAS", "13m")
 
     @patch.dict(os.environ, {}, clear=True)
     def test_not_configured_without_api_key(self):
