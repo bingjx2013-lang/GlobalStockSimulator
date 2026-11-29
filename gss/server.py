@@ -7,7 +7,7 @@ from .migrations import migrate
 from .security import hash_password,verify_password,issue_token,read_token
 from .marketdata import instruments, ingest_demo, latest, quote, sources
 from .trading import submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
-from .providers import refresh_quotes, yahoo_candles, rss_news
+from .providers import refresh_quotes, yahoo_candles, rss_news, provider_health
 from .news import create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
 ENV=os.getenv('GSS_ENV','development').lower()
 SECRET=os.getenv('GSS_TOKEN_SECRET','')
@@ -39,13 +39,18 @@ def send(h,status,obj):
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args): print('[GSS]',fmt%args)
  def _limited(self):
-  now=time.time(); key=(self.client_address[0],urlparse(self.path).path); window=int(now//60)
+  now=time.time(); path=urlparse(self.path).path
+  key=(self.client_address[0],path); window=int(now//60)
+  limit=RATE_LIMIT
+  if path in ('/markets/quotes','/markets/providers') and provider_health()['twelve_data']['configured']:
+   try: limit=min(RATE_LIMIT,max(1,int(os.getenv('GSS_PROVIDER_API_PER_MINUTE','20'))))
+   except ValueError: limit=min(RATE_LIMIT,20)
   with _RATE_LOCK:
    for k,v in list(_RATE_BUCKETS.items()):
     if v[0]<window-1: _RATE_BUCKETS.pop(k,None)
    bucket=_RATE_BUCKETS.get(key,(window,0))
    if bucket[0]!=window: bucket=(window,0)
-   if bucket[1]>=RATE_LIMIT: return True
+   if bucket[1]>=limit: return True
    _RATE_BUCKETS[key]=(window,bucket[1]+1)
   return False
  def _guard(self):
@@ -101,6 +106,8 @@ class Handler(BaseHTTPRequestHandler):
   if not self._guard(): return
   try:
    p=urlparse(self.path).path
+   if p in ('/markets/quotes','/markets/providers') and provider_health()['twelve_data']['configured']:
+    self.require()
    if p in ('/','/app','/admin-ui') or p.startswith('/assets/'):
     rel='admin.html' if p=='/admin-ui' else ('index.html' if p in ('/','/app') else p.lstrip('/'))
     target=(WEB_ROOT/rel).resolve()
@@ -125,7 +132,8 @@ class Handler(BaseHTTPRequestHandler):
     items=latest(DB)
     statuses={x.get('data_status','unavailable') for x in items}
     data_status=(next(iter(statuses)) if len(statuses)==1 else ('mixed' if statuses else 'unavailable'))
-    return send(self,200,{'items':items,'data_status':data_status,'source':'provider-adapters','observed_at':state.get('refreshed_at'),'refresh':state,'licensed_live_feed_connected':False})
+    health=provider_health()
+    return send(self,200,{'items':items,'data_status':data_status,'source':'twelve-data' if health['twelve_data']['configured'] else 'provider-adapters','observed_at':state.get('refreshed_at'),'refresh':state,'provider_health':health,'licensed_live_feed_connected':False})
    if p.startswith('/markets/quote/'):
     item=quote(DB,p.rsplit('/',1)[-1])
     return send(self,200,{'quote':item} if item else {'error':'Quote not found'},200 if item else 404)
@@ -142,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
    if p=='/markets/fx':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM fx_rates ORDER BY id DESC LIMIT 100')]
     return send(self,200,{'items':rows,'note':'No FX feed configured; no synthetic rates are created'})
-   if p=='/markets/providers':return send(self,200,{'items':sources(DB),'licensed_provider_configured':False})
+   if p=='/markets/providers':return send(self,200,{'items':sources(DB),'provider_health':provider_health(),'licensed_provider_configured':False,'licensed_live_feed_connected':False})
    if p=='/news/articles':
     from urllib.parse import parse_qs
     q=parse_qs(urlparse(self.path).query)
