@@ -1,9 +1,9 @@
 """Best-effort public market/news adapters.
 
 These adapters use public endpoints that do not require an API key. They are
-not exchange-authorized feeds: Tencent QT is treated as real-time for the
-supported mainland/HK/US symbols, while Yahoo Finance is marked delayed. Demo
-fixtures must never be presented as live prices.
+not exchange-authorized feeds: Tencent QT is marked unverified because it is
+an unofficial public endpoint without a verified exchange entitlement. Yahoo
+Finance is marked delayed. Demo fixtures must never be presented as live prices.
 """
 import json
 import os
@@ -73,7 +73,7 @@ def _quote_tencent(row):
         "price": price, "bid": fields[9] or None if len(fields) > 9 else None,
         "ask": fields[19] or None if len(fields) > 19 else None,
         "volume": float(fields[6] or 0), "change_pct": ((price - previous) / previous * 100) if previous else None,
-        "currency": row["currency"], "data_status": "real_time", "source": "tencent-qt",
+        "currency": row["currency"], "data_status": "unverified", "source": "tencent-public-qt",
         "observed_at": datetime.now(timezone.utc).isoformat(),
     }
 
@@ -286,7 +286,7 @@ def provider_health():
             "max_quotes_per_refresh": _quote_batch_limit(),
         },
         "public_fallbacks": [
-            {"name": "tencent-qt", "data_status": "real_time", "coverage": "mapped A/HK/US starter symbols"},
+            {"name": "tencent-public-qt", "data_status": "unverified", "coverage": "mapped A/HK/US starter symbols; display only"},
             {"name": "yahoo-finance-chart", "data_status": "delayed", "coverage": "mapped exchanges"},
         ],
         "symbol_search": "twelve-data" if twelvedata.configured() else "local-starter-catalogue-only",
