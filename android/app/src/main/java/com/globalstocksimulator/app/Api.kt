@@ -26,7 +26,7 @@ data class Quote(
 
 data class Instrument(val symbol: String, val name: String, val exchange: String, val currency: String)
 
-data class Candle(val time: String, val open: Double, val high: Double, val low: Double, val close: Double)
+data class Candle(val time: String, val open: Double, val high: Double, val low: Double, val close: Double, val volume: Double = 0.0)
 
 data class NewsItem(
     val id: Int,
@@ -95,6 +95,47 @@ interface GssApi {
         @Query("symbol") symbol: String,
         @Query("interval") interval: String = "1d",
         @Query("exchange") exchange: String? = null
+    ): JsonObject
+
+    @GET("markets/snapshot")
+    suspend fun snapshot(
+        @Header("Authorization") auth: String,
+        @Query("symbol") symbol: String,
+        @Query("exchange") exchange: String
+    ): JsonObject
+
+    @GET("markets/depth")
+    suspend fun depth(
+        @Header("Authorization") auth: String,
+        @Query("symbol") symbol: String,
+        @Query("exchange") exchange: String
+    ): JsonObject
+
+    @GET("markets/technicals")
+    suspend fun technicals(
+        @Header("Authorization") auth: String,
+        @Query("symbol") symbol: String,
+        @Query("exchange") exchange: String,
+        @Query("interval") interval: String = "1d",
+        @Query("indicator") indicator: String = "rsi",
+        @Query("period") period: Int = 14
+    ): JsonObject
+
+    @GET("markets/fundamentals")
+    suspend fun fundamentals(
+        @Header("Authorization") auth: String,
+        @Query("symbol") symbol: String,
+        @Query("exchange") exchange: String,
+        @Query("type") type: String = "profile",
+        @Query("period") period: String = "quarterly",
+        @Query("limit") limit: Int = 8
+    ): JsonObject
+
+    @GET("markets/movers")
+    suspend fun movers(
+        @Header("Authorization") auth: String,
+        @Query("direction") direction: String = "gainers",
+        @Query("limit") limit: Int = 20
     ): JsonObject
 
     @GET("news/articles")
@@ -176,7 +217,8 @@ fun parseCandles(root: JsonObject): List<Candle> = root.items().mapNotNull { ite
         open = item.doubleOrNull("open") ?: close,
         high = item.doubleOrNull("high") ?: close,
         low = item.doubleOrNull("low") ?: close,
-        close = close
+        close = close,
+        volume = item.doubleOrNull("volume") ?: 0.0
     )
 }
 
