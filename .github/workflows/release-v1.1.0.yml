@@ -50,16 +50,13 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p dist/network_patch/files
+          mkdir -p dist/network_patch
           git archive --format=zip --output=dist/GlobalStockSimulator_v1.1.0_Source.zip HEAD
           cp android/app/build/outputs/apk/debug/app-debug.apk dist/GlobalStockSimulator_v1.1.0_android-debug.apk
-          git diff --binary HEAD^1 HEAD -- .env.example docs/API.md gss tests > dist/network_patch/GlobalStockSimulator_v1.1.0_NetworkPatch.patch
-          git diff --name-status HEAD^1 HEAD -- .env.example docs/API.md gss tests > dist/network_patch/CHANGED_FILES.txt
-          while IFS= read -r file; do
-            [ -n "$file" ] || continue
-            mkdir -p "dist/network_patch/files/$(dirname "$file")"
-            cp "$file" "dist/network_patch/files/$file"
-          done < <(git diff --name-only HEAD^1 HEAD -- .env.example docs/API.md gss tests)
+          git archive --format=tar HEAD .env.example docs/API.md gss tests | tar -x -C dist/network_patch
+          git diff --binary 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- .env.example docs/API.md gss tests > dist/network_patch/GlobalStockSimulator_v1.1.0_NetworkPatch.patch
+          git diff --name-status 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- .env.example docs/API.md gss tests > dist/network_patch/CHANGED_FILES.txt
+          printf '%s\n' 'Global Stock Simulator v1.1.0 network patch' 'Full server/network source subset plus binary diff from deployed v0.7.0 baseline 39f6d376.' 'Apply only after backing up the target service and confirming its schema/version.' > dist/network_patch/README.txt
           (cd dist/network_patch && zip -qr ../GlobalStockSimulator_v1.1.0_NetworkPatch.zip .)
           python - <<'PY'
           from docx import Document
