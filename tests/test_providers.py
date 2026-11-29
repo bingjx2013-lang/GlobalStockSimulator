@@ -26,7 +26,8 @@ class ProviderParsingTests(unittest.TestCase):
 
     @patch("gss.providers._get", side_effect=OSError("feed unavailable"))
     def test_empty_rss_result_is_cached_to_avoid_retry_storm(self, mocked_get):
-        with patch("gss.providers.time.time", side_effect=[1000.0, 1001.0]):
+        with patch.object(providers, "_NEWS_CACHE", {"at": 0.0, "items": []}), \
+             patch("gss.providers.time.time", side_effect=[1000.0, 1001.0]):
             first = providers.rss_news()
             second = providers.rss_news()
         self.assertEqual(first, [])
