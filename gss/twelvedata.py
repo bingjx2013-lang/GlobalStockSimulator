@@ -7,10 +7,12 @@ import json
 import os
 import urllib.parse
 import urllib.request
+import time
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 BASE = "https://api.twelvedata.com"
+_DATA_CACHE = {}
 EXCHANGE_NAMES = {
     "XNAS": "NASDAQ", "XNYS": "NYSE", "XHKG": "HKEX", "XSHG": "SSE",
     "XSHE": "SZSE", "XJPX": "JPX", "XLON": "LSE", "XETR": "XETRA",
@@ -42,7 +44,7 @@ def _request(path, params):
     req = urllib.request.Request(
         url,
         headers={
-            "User-Agent": "GlobalStockSimulator/1.1",
+            "User-Agent": "GlobalStockSimulator/1.2",
             "Accept": "application/json",
             "Authorization": "apikey " + key,
         },
@@ -91,11 +93,16 @@ def quote(row):
         observed = datetime.fromtimestamp(int(timestamp), timezone.utc).isoformat()
     else:
         observed = _provider_time(payload.get("datetime"), EXCHANGE_TIMEZONES.get(row["exchange_code"], "UTC"))
+    week = payload.get("fifty_two_week") or {}
     return {
         "price": price, "bid": _as_float(payload.get("bid")), "ask": _as_float(payload.get("ask")),
         "volume": _as_float(payload.get("volume")) or 0.0,
-        "change_pct": ((price - previous) / previous * 100) if previous else None,
+        "change_pct": _as_float(payload.get("percent_change")) if payload.get("percent_change") is not None else (((price - previous) / previous * 100) if previous else None),
         "currency": payload.get("currency") or row["currency"],
+        "day_open": _as_float(payload.get("open")), "day_high": _as_float(payload.get("high")),
+        "day_low": _as_float(payload.get("low")), "previous_close": previous,
+        "average_volume": _as_float(payload.get("average_volume")),
+        "fifty_two_week_low": _as_float(week.get("low")), "fifty_two_week_high": _as_float(week.get("high")),
         "data_status": entitlement_status(), "source": "twelve-data",
         "observed_at": observed,
     }
@@ -104,9 +111,9 @@ def quote(row):
 def candles(symbol, exchange, interval="1d"):
     if not configured():
         return []
-    intervals = {"1m": "1min", "5m": "5min", "1d": "1day"}
+    intervals = {"1m": "1min", "5m": "5min", "15m": "15min", "30m": "30min", "1h": "1h", "4h": "4h", "1d": "1day", "1w": "1week"}
     if interval not in intervals:
-        raise ValueError("Unsupported candle interval; use 1m, 5m or 1d")
+        raise ValueError("Unsupported candle interval; use 1m, 5m, 15m, 30m, 1h, 4h, 1d or 1w")
     payload = _request("/time_series", {
         "symbol": symbol, "exchange": EXCHANGE_NAMES.get(exchange, exchange),
         "interval": intervals[interval], "outputsize": "500",
@@ -165,6 +172,118 @@ def symbol_search(query, outputsize=30):
         })
     return result
 
+
+
+FUNDAMENTAL_ENDPOINTS = {
+    "profile": ("/profile", 21600),
+    "statistics": ("/statistics", 21600),
+    "income_statement": ("/income_statement", 86400),
+    "balance_sheet": ("/balance_sheet", 86400),
+    "cash_flow": ("/cash_flow", 86400),
+    "dividends": ("/dividends", 21600),
+    "earnings": ("/earnings", 21600),
+    "recommendations": ("/recommendations", 21600),
+    "price_target": ("/price_target", 21600),
+}
+
+TECHNICAL_ENDPOINTS = {
+    "sma": "/sma",
+    "ema": "/ema",
+    "rsi": "/rsi",
+    "macd": "/macd",
+    "bbands": "/bbands",
+    "atr": "/atr",
+    "adx": "/adx",
+    "obv": "/obv",
+    "vwap": "/vwap",
+}
+
+
+def _cached_data(endpoint, params, ttl):
+    key = (endpoint, tuple(sorted((str(k), str(v)) for k, v in params.items())))
+    now = time.time()
+    cached = _DATA_CACHE.get(key)
+    if cached and now - cached["at"] < ttl:
+        return cached["payload"]
+    payload = _request(endpoint, params)
+    _DATA_CACHE[key] = {"at": now, "payload": payload}
+    return payload
+
+
+def technical_indicator(symbol, exchange, interval="1d", indicator="sma", period=14):
+    """Fetch a documented Twelve Data technical indicator, cached to control credits."""
+    indicator = str(indicator or "").lower()
+    if indicator not in TECHNICAL_ENDPOINTS:
+        raise ValueError("Unsupported indicator")
+    intervals = {"1m": "1min", "5m": "5min", "15m": "15min", "30m": "30min",
+                 "1h": "1h", "4h": "4h", "1d": "1day", "1w": "1week"}
+    if interval not in intervals:
+        raise ValueError("Unsupported interval")
+    params = {
+        "symbol": symbol,
+        "exchange": EXCHANGE_NAMES.get(exchange, exchange),
+        "interval": intervals[interval],
+        "outputsize": "100",
+        "series_type": "close",
+    }
+    if indicator in ("sma", "ema", "rsi", "atr", "adx"):
+        params["time_period"] = min(max(int(period), 2), 200)
+    if indicator == "macd":
+        params.update({"fast_period": 12, "slow_period": 26, "signal_period": 9})
+    if indicator == "bbands":
+        params.update({"time_period": min(max(int(period), 2), 200), "sd": 2})
+    payload = _cached_data(TECHNICAL_ENDPOINTS[indicator], params, 300)
+    values = payload.get("values") or []
+    points = []
+    for row in reversed(values):
+        point = {"time": row.get("datetime") or row.get("timestamp")}
+        for key, value in row.items():
+            if key == "datetime":
+                continue
+            number = _as_float(value)
+            if number is not None:
+                point[key] = number
+        if len(point) > 1:
+            points.append(point)
+    return {
+        "symbol": symbol, "exchange_code": exchange, "indicator": indicator.upper(),
+        "interval": interval, "period": period, "items": points,
+        "source": "twelve-data", "data_status": entitlement_status(),
+        "meta": payload.get("meta") or {}, "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def fundamental_data(symbol, exchange, dataset, period="quarterly", outputsize=8):
+    """Fetch an allow-listed company dataset; entitlement errors are passed to the API layer."""
+    dataset = str(dataset or "").lower()
+    if dataset not in FUNDAMENTAL_ENDPOINTS:
+        raise ValueError("Unsupported fundamentals dataset")
+    endpoint, ttl = FUNDAMENTAL_ENDPOINTS[dataset]
+    params = {"symbol": symbol, "exchange": EXCHANGE_NAMES.get(exchange, exchange)}
+    if dataset in ("income_statement", "balance_sheet", "cash_flow"):
+        if period not in ("quarterly", "annual"):
+            raise ValueError("period must be quarterly or annual")
+        params["period"] = period
+        params["outputsize"] = min(max(int(outputsize), 1), 20)
+    elif dataset in ("dividends", "earnings"):
+        params["outputsize"] = min(max(int(outputsize), 1), 100)
+    payload = _cached_data(endpoint, params, ttl)
+    values = payload.get("data") or payload.get("values") or []
+    if not isinstance(values, list):
+        values = []
+    if not values:
+        for key in (dataset, "income_statement", "balance_sheet", "cash_flow", "dividends", "earnings", "recommendations", "price_target"):
+            candidate = payload.get(key) if isinstance(payload, dict) else None
+            if isinstance(candidate, list):
+                values = candidate
+                break
+    record = payload if isinstance(payload, dict) and not payload.get("status") else []
+    return {
+        "symbol": symbol, "exchange_code": exchange, "dataset": dataset,
+        "period": period, "data": values if values else record,
+        "meta": payload.get("meta") or {}, "source": "twelve-data",
+        "data_status": "reference", "observed_at": datetime.now(timezone.utc).isoformat(),
+    }
 
 def _as_bool(value):
     """Normalize provider booleans without treating the string 'false' as true."""

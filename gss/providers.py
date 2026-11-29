@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-UA = "GlobalStockSimulator/1.0 (+https://github.com/bingjx2013-lang/GlobalStockSimulator)"
+UA = "GlobalStockSimulator/1.2 (+https://github.com/bingjx2013-lang/GlobalStockSimulator)"
 _QUOTE_TTL_SECONDS = 60
 _NEWS_TTL_SECONDS = 300
 _LOCK = threading.Lock()
@@ -324,6 +324,17 @@ def exchange_market_state(exchange_code=None, country=None):
     return items
 
 
+
+def technical_indicator(symbol, exchange, interval="1d", indicator="sma", period=14):
+    """Call the allow-listed vendor technical indicator adapter."""
+    return twelvedata.technical_indicator(symbol, exchange, interval, indicator, period)
+
+
+def fundamental_data(symbol, exchange, dataset, period="quarterly", outputsize=8):
+    """Call a company fundamentals endpoint only when a user opens that tab."""
+    return twelvedata.fundamental_data(symbol, exchange, dataset, period, outputsize)
+
+
 def provider_usage():
     now = time.time()
     if _USAGE_CACHE["value"] is not None and now - _USAGE_CACHE["at"] < 600:
@@ -346,12 +357,14 @@ def refresh_instrument_quote(db, instrument):
         result = {"status": "unavailable", "symbol": row["symbol"], "error": error or "unavailable"}
         _ONE_QUOTE_CACHE[key] = {"at": now, "result": result}
         return result
+    received_at = datetime.now(timezone.utc).isoformat()
     with db.connect() as connection:
         connection.execute(
             "INSERT INTO market_quotes(instrument_id,price,bid,ask,volume,change_pct,currency,data_status,source,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (row["id"], item["price"], item.get("bid"), item.get("ask"), item["volume"],
              item["change_pct"], item["currency"], item["data_status"], item["source"], item["observed_at"]),
         )
+    item["received_at"] = received_at
     result = {"status": "ok", "symbol": row["symbol"], "quote": item}
     _ONE_QUOTE_CACHE[key] = {"at": now, "result": result}
     return result

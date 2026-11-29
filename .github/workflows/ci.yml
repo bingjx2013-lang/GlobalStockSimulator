@@ -71,7 +71,7 @@ jobs:
       - name: Upload Android debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: GlobalStockSimulator-v1.1.0-android-debug
+          name: GlobalStockSimulator-v1.2.0-android-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
@@ -93,17 +93,17 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p dist/network_patch
-          git archive --format=zip --output=dist/GlobalStockSimulator_v1.1.0_Source.zip HEAD
+          git archive --format=zip --output=dist/GlobalStockSimulator_v1.2.0_Source.zip HEAD
           git archive --format=tar HEAD VERSION.txt .env.example render.yaml docs/API.md gss tests | tar -x -C dist/network_patch
-          git diff --binary 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- VERSION.txt .env.example render.yaml docs/API.md gss tests > dist/network_patch/GlobalStockSimulator_v1.1.0_NetworkPatch.patch
+          git diff --binary 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- VERSION.txt .env.example render.yaml docs/API.md gss tests > dist/network_patch/GlobalStockSimulator_v1.2.0_NetworkPatch.patch
           git diff --name-status 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- VERSION.txt .env.example render.yaml docs/API.md gss tests > dist/network_patch/CHANGED_FILES.txt
-          printf '%s\n' 'Global Stock Simulator v1.1.0 network patch' 'Full server/network source subset plus binary diff from deployed v0.7.0 baseline 39f6d376.' 'Apply only after backing up the target service and confirming its schema/version.' > dist/network_patch/README.txt
-          (cd dist/network_patch && zip -qr ../GlobalStockSimulator_v1.1.0_NetworkPatch.zip .)
+          printf '%s\n' 'Global Stock Simulator v1.2.0 network patch' 'Full server/network source subset plus binary diff from deployed v0.7.0 baseline 39f6d376.' 'Apply only after backing up the target service and confirming its schema/version.' > dist/network_patch/README.txt
+          (cd dist/network_patch && zip -qr ../GlobalStockSimulator_v1.2.0_NetworkPatch.zip .)
           python - <<'PY'
           from docx import Document
           doc = Document()
-          doc.add_heading("Global Stock Simulator v1.1.0 更新日志", 0)
-          doc.add_paragraph("版本：v1.1.0")
+          doc.add_heading("Global Stock Simulator v1.2.0 更新日志", 0)
+          doc.add_paragraph("版本：v1.2.0")
           doc.add_paragraph("交付基线：经 CI 验证的候选提交。")
           doc.add_heading("主要更新", level=1)
           for item in [
@@ -114,6 +114,10 @@ jobs:
               "腾讯公共 QT 标记为 unverified，仅供显示，不允许用于普通模拟成交；Yahoo Finance 标记为 delayed。",
               "增加行情轮询额度控制、缓存、供应商限流、报价新鲜度校验和过期行情拦截。",
               "修正供应商市场状态字符串 false 被误判为 True 的问题。",
+              "新增个股快照、涨跌榜、最佳买卖价摘要、技术指标及公司财务数据接口。",
+              "Android 详情页升级为 OHLC 蜡烛图、成交量柱、MA 均线、选中 K 线详情和技术/公司/财务分页。",
+              "盘口仅呈现供应商确实提供的最佳买卖价；不伪造 Level 2 深度和委托数量。",
+              "新增 15m、1h、1w 等供应商支持周期；缺失数据与套餐不支持情况明确标记 unavailable。",
           ]:
               doc.add_paragraph(item, style="List Bullet")
           doc.add_heading("自动化验证", level=1)
@@ -126,13 +130,13 @@ jobs:
           doc.add_heading("部署与限制", level=1)
           doc.add_paragraph("Twelve Data API Key 仅通过托管平台 Secret 配置，不写入源码或日志。默认 entitlement 为 delayed。实时交易所授权、数据展示及再分发权必须逐交易所确认。当前版本采用 REST 轮询，不提供 WebSocket 实时流，也不连接真实券商。")
           doc.add_paragraph("Android 产物为 unsigned/debug APK，仅供测试安装。")
-          doc.save("dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx")
+          doc.save("dist/GlobalStockSimulator_v1.2.0_UpdateLog.docx")
           PY
-          sha256sum dist/GlobalStockSimulator_v1.1.0_Source.zip dist/GlobalStockSimulator_v1.1.0_NetworkPatch.zip dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx > dist/SHA256SUMS.txt
-      - name: Upload v1.1.0 release-candidate package
+          sha256sum dist/GlobalStockSimulator_v1.2.0_Source.zip dist/GlobalStockSimulator_v1.2.0_NetworkPatch.zip dist/GlobalStockSimulator_v1.2.0_UpdateLog.docx > dist/SHA256SUMS.txt
+      - name: Upload v1.2.0 release-candidate package
         uses: actions/upload-artifact@v4
         with:
-          name: GlobalStockSimulator-v1.1.0-source-network-update-log
+          name: GlobalStockSimulator-v1.2.0-source-network-update-log
           path: dist/*
           if-no-files-found: error
           retention-days: 30

@@ -41,7 +41,7 @@ class TwelveDataAdapterTests(unittest.TestCase):
     def test_unsupported_interval_rejected(self):
         with patch.dict(os.environ, {"GSS_TWELVE_DATA_API_KEY": "test-key"}):
             with self.assertRaises(ValueError):
-                twelvedata.candles("AAPL", "XNAS", "15m")
+                twelvedata.candles("AAPL", "XNAS", "13m")
 
     @patch.dict(os.environ, {}, clear=True)
     def test_not_configured_without_api_key(self):
@@ -140,6 +140,52 @@ class TwelveDataDiscoveryTests(unittest.TestCase):
         self.assertEqual(request.headers["Authorization"], "apikey private-secret")
         self.assertNotIn("private-secret", request.full_url)
 
+
+
+class TwelveDataProfessionalDataTests(unittest.TestCase):
+    def setUp(self):
+        twelvedata._DATA_CACHE.clear()
+
+    @patch.dict(os.environ, {"GSS_TWELVE_DATA_API_KEY": "test-key", "GSS_TWELVE_DATA_ENTITLEMENT": "delayed"})
+    @patch("gss.twelvedata._request", return_value={
+        "meta": {"symbol": "AAPL"},
+        "values": [
+            {"datetime": "2026-11-28 10:02:00", "sma": "102.5"},
+            {"datetime": "2026-11-28 10:01:00", "sma": "101.5"}
+        ]
+    })
+    def test_sma_indicator_is_normalized_to_chronological_numeric_points(self, request):
+        result = twelvedata.technical_indicator("AAPL", "XNAS", "1d", "sma", 20)
+        self.assertEqual(result["indicator"], "SMA")
+        self.assertEqual([x["sma"] for x in result["items"]], [101.5, 102.5])
+        self.assertEqual(request.call_args.args[0], "/sma")
+        self.assertEqual(request.call_args.args[1]["time_period"], 20)
+
+    @patch.dict(os.environ, {"GSS_TWELVE_DATA_API_KEY": "test-key"})
+    @patch("gss.twelvedata._request", return_value={
+        "meta": {"symbol": "AAPL"},
+        "income_statement": [
+            {"fiscal_date": "2026-09-30", "revenue": "1000000", "net_income": "250000"}
+        ]
+    })
+    def test_income_statement_payload_variant_is_extracted(self, request):
+        result = twelvedata.fundamental_data("AAPL", "XNAS", "income_statement", "quarterly", 8)
+        self.assertEqual(result["data"][0]["revenue"], "1000000")
+        self.assertEqual(request.call_args.args[0], "/income_statement")
+        self.assertEqual(request.call_args.args[1]["period"], "quarterly")
+
+    @patch.dict(os.environ, {"GSS_TWELVE_DATA_API_KEY": "test-key"})
+    @patch("gss.twelvedata._request", return_value={"meta": {"symbol": "AAPL"}, "name": "Apple Inc", "sector": "Technology"})
+    def test_company_profile_object_is_preserved(self, _):
+        result = twelvedata.fundamental_data("AAPL", "XNAS", "profile")
+        self.assertEqual(result["data"]["name"], "Apple Inc")
+        self.assertEqual(result["data_status"], "reference")
+
+    def test_unsupported_indicator_and_fundamental_dataset_rejected(self):
+        with self.assertRaises(ValueError):
+            twelvedata.technical_indicator("AAPL", "XNAS", "1d", "made_up", 14)
+        with self.assertRaises(ValueError):
+            twelvedata.fundamental_data("AAPL", "XNAS", "secret_dataset")
 
 if __name__ == "__main__":
     unittest.main()
