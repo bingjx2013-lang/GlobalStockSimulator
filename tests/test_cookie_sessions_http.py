@@ -225,7 +225,7 @@ class CookieSessionHttpTests(unittest.TestCase):
         payload=json.loads(body)
         self.assertFalse(payload["available"])
         self.assertEqual(payload["data_status"],"unavailable")
-        self.assertIn("plan",payload["note"])
+        self.assertIn("套餐",payload["note"])
 
     def test_market_depth_does_not_invent_level_two_sizes(self):
         user=server.DB.register("depth-terminal@example.invalid",hash_password("long-password-depth"))
