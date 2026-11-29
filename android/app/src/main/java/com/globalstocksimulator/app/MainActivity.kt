@@ -1334,7 +1334,8 @@ private fun TradingScreen(portfolio: Portfolio?, orders: List<OrderItem>) {
 @Composable
 private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>, base: String, onBaseChange: (String) -> Unit) {
     val live = quotes.count { it.status == "real_time" }
-    val delayed = quotes.count { it.status == "delayed" }
+    val delayed = quotes.count { it.status == "delayed" || it.status == "end_of_day" }
+    val unverified = quotes.count { it.status == "unverified" }
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 10.dp),
@@ -1361,6 +1362,10 @@ private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>, ba
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("延迟行情", color = TextMuted, fontSize = 12.sp)
                         Text("$delayed 个", color = Warn)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("未验证行情", color = TextMuted, fontSize = 12.sp)
+                        Text("$unverified 个", color = TextMuted)
                     }
                     Text("公开源仅用于模拟参考，不是交易所授权实时行情。", color = TextMuted, fontSize = 10.sp)
                 }
@@ -1412,20 +1417,25 @@ private fun formatPrice(value: Double): String = String.format(Locale.US, "%,.2f
 private fun statusLabel(status: String): String = when (status) {
     "real_time" -> "实时"
     "delayed" -> "延迟"
+    "end_of_day" -> "收盘"
+    "unverified" -> "未验证"
+    "stale" -> "已过期"
     "demo" -> "演示"
     "unavailable" -> "无行情"
     else -> status
 }
 private fun statusColor(status: String): Color = when (status) {
     "real_time" -> Up
-    "delayed" -> Warn
+    "delayed", "end_of_day" -> Warn
     "demo" -> Down
     else -> TextMuted
 }
 private fun dataStatusSummary(quotes: List<Quote>): String {
     val live = quotes.count { it.status == "real_time" }
-    val delayed = quotes.count { it.status == "delayed" }
-    return "实时 $live · 延迟 $delayed"
+    val delayed = quotes.count { it.status == "delayed" || it.status == "end_of_day" }
+    val unverified = quotes.count { it.status == "unverified" }
+    val demo = quotes.count { it.status == "demo" }
+    return "实时 $live · 延迟 $delayed · 未验证 $unverified · 演示 $demo"
 }
 private fun shortTime(value: String): String {
     if (value.isBlank()) return "—"
