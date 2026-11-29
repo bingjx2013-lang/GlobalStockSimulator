@@ -1,4 +1,4 @@
-# Global Stock Simulator v1.0.0 — Native Android + public data providers
+# Global Stock Simulator v1.1.0 — Native Android + Twelve Data quote preview
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
 ## v0.7.0 security operations candidate
@@ -35,7 +35,8 @@ Back up the source SQLite file first. Set `GSS_DATABASE_URL` to a fresh, empty P
 - Cross-currency trading and portfolio consolidation are disabled until licensed FX rates are available. Current portfolio market value/unrealized P&L are only calculated for CNY-denominated holdings.
 
 ## Important limitations
-Public best-effort adapters are available: Tencent public QT for supported China/Hong Kong/US symbols labelled `unverified` (not exchange-authorized and not eligible for normal paper-trade fills), Yahoo Finance chart for other mapped markets labelled `delayed`, plus Yahoo Finance and Google News RSS. These are public unofficial sources, not exchange-authorized feeds or an SLA-backed service. Demo fixture quotes are synthetic and must never be represented as live prices. The instrument catalogue is only a starter sample. No continuous limit-order matching, market-hours/holiday calendar, corporate actions, short selling, margin, derivatives, WebSocket feed, licensed market/news provider or production deployment is included.
+Twelve Data REST quotes are preferred when `GSS_TWELVE_DATA_API_KEY` is configured; the default entitlement is `delayed`. The UI shows the source and the provider observation time. A real-time label requires both `GSS_TWELVE_DATA_ENTITLEMENT=real_time` and `GSS_TWELVE_DATA_REALTIME_ENTITLEMENT_VERIFIED=true`, after exchange-by-exchange entitlement and display rights have been verified. A key alone never establishes real-time access or redistribution rights.
+The default REST quote budget is 5 instruments per 15 minutes, rotating through the starter catalogue; this is a current-price preview, not a WebSocket stream. Quote refresh and provider access are server-side; the API key is never embedded in the Android APK. If Twelve Data is unavailable, Tencent public QT is labelled `unverified` and Yahoo Finance chart is labelled `delayed`. These public sources do not provide an exchange-authorized feed or SLA. Demo fixture quotes are synthetic and must never be represented as live prices. The instrument catalogue is only a starter sample. No continuous limit-order matching, market-hours/holiday calendar, corporate actions, short selling, margin, derivatives, licensed news provider or production deployment is included.
 
 API reference: `docs/API.md`; phase details: `docs/PHASE3.md`; architecture and production gates: `docs/ARCHITECTURE.md`.
 
@@ -56,3 +57,12 @@ Phase 5 details: `docs/PHASE5.md`. Web client: `/`; administration console: `/ad
 - Bearer API compatibility with encrypted local token storage; configurable API base URL.
 - Public quote/news provider adapters return source, data_status, observed_at and refresh status. Provider availability and symbol coverage are best-effort.
 - Build: `gradle --no-daemon -p android assembleDebug`.
+
+
+## v1.1.0 latest-available quote preview
+- The backend uses Twelve Data `GET /quote` with the instrument MIC code when the server-side key is configured.
+- Default entitlement is `delayed`; this accurately labels the latest available vendor quote unless real-time exchange permissions and display rights are independently verified.
+- Real-time labelling requires both `GSS_TWELVE_DATA_ENTITLEMENT=real_time` and `GSS_TWELVE_DATA_REALTIME_ENTITLEMENT_VERIFIED=true`.
+- Default polling is 5 instruments every 900 seconds (15 minutes), rotating the active starter catalogue. This is REST polling, not streaming.
+- The API key stays in the hosting secret store and is sent in the provider Authorization header; it is never placed in the Android app or returned by diagnostics.
+- The Android market list shows price, change, source, provider-observed time, and the data-status label.
