@@ -24,6 +24,15 @@ class ProviderParsingTests(unittest.TestCase):
         providers.yahoo_candles("AAPL","XNAS","5m")
         self.assertIn("range=5d&interval=5m", mocked_get.call_args.args[0])
 
+    @patch("gss.providers._get", side_effect=OSError("feed unavailable"))
+    def test_empty_rss_result_is_cached_to_avoid_retry_storm(self, mocked_get):
+        with patch("gss.providers.time.time", side_effect=[1000.0, 1001.0]):
+            first = providers.rss_news()
+            second = providers.rss_news()
+        self.assertEqual(first, [])
+        self.assertEqual(second, [])
+        self.assertEqual(mocked_get.call_count, 2)
+
     def test_yahoo_rejects_unknown_candle_interval(self):
         with self.assertRaises(ValueError):
             providers.yahoo_candles("AAPL","XNAS","15m")
