@@ -226,7 +226,7 @@ def technical_indicator(symbol, exchange, interval="1d", indicator="sma", period
         "outputsize": "100",
         "series_type": "close",
     }
-    if indicator in ("sma", "ema", "rsi", "atr", "adx", "obv", "vwap"):
+    if indicator in ("sma", "ema", "rsi", "atr", "adx"):
         params["time_period"] = min(max(int(period), 2), 200)
     if indicator == "macd":
         params.update({"fast_period": 12, "slow_period": 26, "signal_period": 9})
