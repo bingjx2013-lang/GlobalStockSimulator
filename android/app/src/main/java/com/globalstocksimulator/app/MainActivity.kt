@@ -398,6 +398,7 @@ private fun MarketsScreen(quotes: List<Quote>, instruments: List<Instrument>, wa
                 Text("全球市场 · ${filtered.size} 个标的", color = TextMuted, fontSize = 11.sp)
                 Text(dataStatusSummary(filtered), color = Cyan, fontSize = 10.sp)
             }
+            Text("价格以数据源最新可用时间为准；延迟行情不会标记为实时", color = TextMuted, fontSize = 10.sp)
         }
         if (filtered.isEmpty()) item { EmptyCard("暂无行情数据，点击右上角刷新") }
         items(filtered, key = { it.symbol }) { quote -> QuoteRow(quote, quote.symbol in watchlist, { onToggleWatch(quote.symbol) }) { onSelect(quote) } }
@@ -440,6 +441,10 @@ private fun QuoteRow(quote: Quote, watched: Boolean, onToggleWatch: () -> Unit, 
                 }
                 Text(quote.name, color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(quote.currency + " · " + quote.exchange, color = TextMuted, fontSize = 10.sp)
+                Text(
+                    (quote.source.ifBlank { "行情源待确认" }) + " · " + shortTime(quote.observedAt),
+                    color = TextMuted, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
             Column(horizontalAlignment = Alignment.End) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
