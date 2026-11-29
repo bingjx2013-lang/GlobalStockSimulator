@@ -14,6 +14,18 @@ class TradingTests(unittest.TestCase):
     def test_demo_quote_rejected_by_default(self):
         with self.assertRaisesRegex(ValueError,'Untrusted quote'):
             submit_order(self.db,self.user['id'],'600519','buy',1)
+    def test_unverified_quote_rejected_even_when_recent(self):
+        with self.db.connect() as c:
+            c.execute("UPDATE market_quotes SET data_status='unverified' WHERE instrument_id=(SELECT id FROM instruments WHERE symbol='600519')")
+        with self.assertRaisesRegex(ValueError,'Untrusted quote status'):
+            submit_order(self.db,self.user['id'],'600519','buy',1)
+
+    def test_stale_delayed_quote_rejected(self):
+        with self.db.connect() as c:
+            c.execute("UPDATE market_quotes SET data_status='delayed',observed_at='2020-01-01T00:00:00+00:00' WHERE instrument_id=(SELECT id FROM instruments WHERE symbol='600519')")
+        with self.assertRaisesRegex(ValueError,'Quote is stale'):
+            submit_order(self.db,self.user['id'],'600519','buy',1)
+
     def test_buy_sell_ledger_position_and_realized_pnl(self):
         buy=submit_order(self.db,self.user['id'],'600519','buy',10,allow_demo=True)
         self.assertEqual(buy['status'],'filled')
