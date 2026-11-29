@@ -1,0 +1,134 @@
+name: v1.2.0 Pro market terminal and GitHub Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the exact CI-validated main commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+
+      - name: Verify v1.2.0 release version and exact manually selected commit
+        shell: bash
+        run: |
+          test "$(tr -d '\r\n' < VERSION.txt)" = "1.1.0"
+          test "$(git rev-parse HEAD)" = "${{ github.sha }}"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK 34
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0'
+
+      - name: Set up Gradle 8.2.1
+        uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '8.2.1'
+
+      - name: Build Android debug APK
+        run: gradle --no-daemon -p android assembleDebug
+
+      - name: Install Word log dependency
+        run: python -m pip install python-docx
+
+      - name: Package exact source, network patch, update log and debug APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist/network_patch
+          git archive --format=zip --output=dist/GlobalStockSimulator_v1.2.0_Source.zip HEAD
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/GlobalStockSimulator_v1.2.0_android-debug.apk
+          git archive --format=tar HEAD VERSION.txt .env.example render.yaml docs/API.md gss tests | tar -x -C dist/network_patch
+          git diff --binary 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- VERSION.txt .env.example render.yaml docs/API.md gss tests > dist/network_patch/GlobalStockSimulator_v1.2.0_NetworkPatch.patch
+          git diff --name-status 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- VERSION.txt .env.example render.yaml docs/API.md gss tests > dist/network_patch/CHANGED_FILES.txt
+          printf '%s\n' 'Global Stock Simulator v1.2.0 network patch' 'Full server/network source subset plus binary diff from deployed v0.7.0 baseline 39f6d376.' 'Apply only after backing up the target service and confirming its schema/version.' > dist/network_patch/README.txt
+          (cd dist/network_patch && zip -qr ../GlobalStockSimulator_v1.2.0_NetworkPatch.zip .)
+          python - <<'PY'
+          from docx import Document
+          doc = Document()
+          doc.add_heading("Global Stock Simulator v1.2.0 更新日志", 0)
+          doc.add_paragraph("版本：v1.2.0")
+          doc.add_paragraph("交付基线：经 CI 验证的 main 分支提交。")
+          doc.add_heading("主要更新", level=1)
+          for item in [
+              "增加可选 Twelve Data REST 行情适配，支持报价及 1m、5m、1d K 线。",
+              "增加全球证券搜索、交易所目录、MIC 精确导入和交易所开闭市状态查询。",
+              "Android 客户端增加全球证券搜索/导入，并将交易所代码贯穿行情、图表和模拟下单。",
+              "默认行情状态为 delayed；只有逐交易所确认实时权限和展示权后才允许配置 real_time。",
+              "腾讯公共 QT 标记为 unverified，仅供显示，不允许用于普通模拟成交；Yahoo Finance 标记为 delayed。",
+              "增加行情轮询额度控制、缓存、供应商限流、报价新鲜度校验和过期行情拦截。",
+              "修正供应商市场状态字符串 false 被误判为 True 的问题。",
+          ]:
+              doc.add_paragraph(item, style="List Bullet")
+          doc.add_heading("自动化验证", level=1)
+          for item in [
+              "Python 单元测试和 HTTP 集成测试。",
+              "PostgreSQL 适配集成测试。",
+              "Android Debug APK 构建。",
+          ]:
+              doc.add_paragraph(item, style="List Bullet")
+          doc.add_heading("部署与限制", level=1)
+          doc.add_paragraph("Twelve Data API Key 仅通过托管平台 Secret 配置，不写入源码或日志。默认 entitlement 为 delayed。实时交易所授权、数据展示及再分发权必须逐交易所确认。当前版本采用 REST 轮询，不提供 WebSocket 实时流，也不连接真实券商。")
+          doc.add_paragraph("Android 产物为 unsigned/debug APK，仅供测试安装。")
+          doc.save("dist/GlobalStockSimulator_v1.2.0_UpdateLog.docx")
+          PY
+          sha256sum dist/GlobalStockSimulator_v1.2.0_Source.zip dist/GlobalStockSimulator_v1.2.0_android-debug.apk dist/GlobalStockSimulator_v1.2.0_NetworkPatch.zip dist/GlobalStockSimulator_v1.2.0_UpdateLog.docx > dist/SHA256SUMS.txt
+
+      - name: Upload release build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: GlobalStockSimulator-v1.2.0-release-assets
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish v1.2.0 GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: v1.2.0
+          target_commitish: ${{ github.event.workflow_run.head_sha }}
+          name: Global Stock Simulator v1.2.0
+          body: |
+            ## v1.2.0 — Pro market terminal, interactive charts and detailed analytics
+
+            - Twelve Data quote snapshots now expose available OHLC, best bid/ask, volume and 52-week statistics.
+            - Candlestick OHLCV charts with volume bars, MA5/MA20 overlays, selectable candle values and expanded 1m/5m/15m/1h/1d/1w intervals.
+            - On-demand SMA/EMA/RSI/MACD/BBANDS/ATR technical series plus company profile, statistics, financial statements, dividends and earnings where the provider plan allows them.
+            - Added snapshot, best-bid/ask depth summary, local-coverage movers, technicals and fundamentals APIs.
+            - Tencent public QT remains unverified and display-only; Yahoo Finance fallback remains delayed.
+            - No Level 2 order-book queue, order-by-order tape, live brokerage execution or WebSocket stream is included.
+
+            ## Downloads
+            - `GlobalStockSimulator_v1.2.0_Source.zip`: exact source snapshot.
+            - `GlobalStockSimulator_v1.2.0_android-debug.apk`: unsigned/debug Android APK for testing.
+            - `GlobalStockSimulator_v1.2.0_NetworkPatch.zip`: server/network source patch and binary diff.
+            - `GlobalStockSimulator_v1.2.0_UpdateLog.docx`: Word-format update log.
+            - `SHA256SUMS.txt`: SHA-256 checksums.
+
+            ## Limitations
+            Technical/fundamental endpoints depend on the vendor plan and individual exchange coverage. Real-time exchange entitlement and data-display rights must be verified per exchange before setting the entitlement flag. Public fallback sources are best-effort and have no SLA. Depth is best bid/ask only, not Level 2. This is a simulation product, not a brokerage.
+          files: |
+            dist/GlobalStockSimulator_v1.2.0_Source.zip
+            dist/GlobalStockSimulator_v1.2.0_android-debug.apk
+            dist/GlobalStockSimulator_v1.2.0_NetworkPatch.zip
+            dist/GlobalStockSimulator_v1.2.0_UpdateLog.docx
+            dist/SHA256SUMS.txt
+          fail_on_unmatched_files: true
+          generate_release_notes: true
+          make_latest: true
