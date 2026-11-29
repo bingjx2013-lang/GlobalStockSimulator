@@ -179,7 +179,7 @@ def _parse_rss(source_name, url):
 def rss_news():
     global _NEWS_CACHE
     now = time.time()
-    if now - _NEWS_CACHE["at"] < _NEWS_TTL_SECONDS and _NEWS_CACHE["items"]:
+    if now - _NEWS_CACHE["at"] < _NEWS_TTL_SECONDS:
         return _NEWS_CACHE["items"]
     feeds = [
         ("Yahoo Finance RSS", "https://finance.yahoo.com/news/rssindex"),
