@@ -6,6 +6,7 @@ Finance is marked delayed. Neither adapter proves exchange redistribution rights
 fixtures must never be presented as live prices.
 """
 import json
+import os
 import threading
 import time
 import urllib.parse
@@ -13,6 +14,7 @@ import urllib.request
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from . import twelvedata
 
 UA = "GlobalStockSimulator/1.0 (+https://github.com/bingjx2013-lang/GlobalStockSimulator)"
 _QUOTE_TTL_SECONDS = 60
@@ -20,6 +22,7 @@ _NEWS_TTL_SECONDS = 300
 _LOCK = threading.Lock()
 _LAST_QUOTES_REFRESH = 0.0
 _LAST_REFRESH_STATE = {"status": "not_started", "updated": [], "errors": [], "refreshed_at": None}
+_TWELVE_DATA_CURSOR = 0
 _NEWS_CACHE = {"at": 0.0, "items": []}
 
 
@@ -89,26 +92,91 @@ def _quote_yahoo(row):
 
 
 def _fetch_one(row):
+    provider_error = None
+    if twelvedata.configured():
+        try:
+            item = twelvedata.quote(row)
+            if item is not None:
+                return row, item, None
+        except Exception as exc:
+            provider_error = "twelve-data: " + str(exc)[:100]
     try:
         item = _quote_tencent(row) if row["exchange_code"] in ("XSHG", "XSHE", "XHKG", "XNAS", "XNYS") else None
         if item is None:
             item = _quote_yahoo(row)
-        return row, item, None
+        return row, item, provider_error
     except Exception as exc:
-        return row, None, str(exc)[:180]
+        detail = str(exc)[:100]
+        if provider_error:
+            detail = provider_error + "; fallback: " + detail
+        return row, None, detail[:180]
+
+
+def _quote_refresh_ttl():
+    if twelvedata.configured():
+        try:
+            return min(max(int(os.getenv("GSS_TWELVE_DATA_POLL_SECONDS", "900")), 300), 86400)
+        except ValueError:
+            return 900
+    return _QUOTE_TTL_SECONDS
+
+
+def _quote_batch_limit():
+    if twelvedata.configured():
+        try:
+            return min(max(int(os.getenv("GSS_TWELVE_DATA_MAX_QUOTES_PER_REFRESH", "5")), 1), 50)
+        except ValueError:
+            return 5
+    return 500
+
+
+def provider_health():
+    configured = twelvedata.configured()
+    return {
+        "twelve_data": {
+            "configured": configured,
+            "entitlement": twelvedata.entitlement_status() if configured else "not_configured",
+            "transport": "rest_polling",
+            "poll_interval_seconds": _quote_refresh_ttl(),
+            "max_quotes_per_refresh": _quote_batch_limit(),
+            "realtime_entitlement_verified": (
+                os.getenv("GSS_TWELVE_DATA_ENTITLEMENT", "delayed").strip().lower() == "real_time"
+                and os.getenv("GSS_TWELVE_DATA_REALTIME_ENTITLEMENT_VERIFIED", "").strip().lower()
+                in ("1", "true", "yes", "verified")
+            ) if configured else False,
+        },
+        "public_fallbacks": [
+            {"name": "tencent-public-qt", "data_status": "unverified"},
+            {"name": "yahoo-finance-chart", "data_status": "delayed"},
+        ],
+        "websocket_connected": False,
+        "licensed_live_feed_connected": False,
+    }
 
 
 def refresh_quotes(db, force=False):
-    global _LAST_QUOTES_REFRESH, _LAST_REFRESH_STATE
+    global _LAST_QUOTES_REFRESH, _LAST_REFRESH_STATE, _TWELVE_DATA_CURSOR
     now = time.time()
+    ttl = _quote_refresh_ttl()
     with _LOCK:
-        if not force and now - _LAST_QUOTES_REFRESH < _QUOTE_TTL_SECONDS:
+        if not force and now - _LAST_QUOTES_REFRESH < ttl:
             return _LAST_REFRESH_STATE
         _LAST_QUOTES_REFRESH = now
     with db.connect() as c:
-        rows = [dict(r) for r in c.execute("SELECT * FROM instruments WHERE is_active=1 ORDER BY id")]
-    updated, errors = [], []
-    with ThreadPoolExecutor(max_workers=6) as pool:
+        rows = [dict(r) for r in c.execute(
+            "SELECT * FROM instruments WHERE is_active=1 "
+            "ORDER BY CASE WHEN symbol IN ('AAPL','MSFT','NVDA','TSLA','600519') THEN 0 ELSE 1 END, id"
+        )]
+    skipped = 0
+    if twelvedata.configured() and len(rows) > _quote_batch_limit():
+        limit = _quote_batch_limit()
+        start = _TWELVE_DATA_CURSOR % len(rows)
+        rotated = rows[start:] + rows[:start]
+        rows = rotated[:limit]
+        _TWELVE_DATA_CURSOR = (start + len(rows)) % (len(rotated) if rotated else 1)
+        skipped = max(0, len(rotated) - len(rows))
+    updated, errors, provider_warnings = [], [], []
+    with ThreadPoolExecutor(max_workers=min(5, max(1, len(rows)))) as pool:
         for row, item, error in pool.map(_fetch_one, rows):
             if item is None:
                 errors.append({"symbol": row["symbol"], "error": error or "unavailable"})
@@ -120,10 +188,17 @@ def refresh_quotes(db, force=False):
                      item["change_pct"], item["currency"], item["data_status"], item["source"], item["observed_at"]),
                 )
             updated.append(row["symbol"])
+            if error:
+                provider_warnings.append({"symbol": row["symbol"], "warning": error})
     _LAST_REFRESH_STATE = {
-        "updated": updated, "errors": errors,
+        "updated": updated, "errors": errors, "provider_warnings": provider_warnings,
         "refreshed_at": datetime.now(timezone.utc).isoformat(),
         "status": "ok" if updated else "unavailable",
+        "requested_instruments": len(rows),
+        "total_active_instruments": len(rows) + skipped,
+        "skipped_this_cycle": skipped,
+        "poll_interval_seconds": ttl,
+        "data_provider": "twelve-data" if twelvedata.configured() else "public-fallbacks",
     }
     return _LAST_REFRESH_STATE
 
