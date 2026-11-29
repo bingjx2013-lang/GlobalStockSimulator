@@ -271,9 +271,16 @@ def fundamental_data(symbol, exchange, dataset, period="quarterly", outputsize=8
     values = payload.get("data") or payload.get("values") or []
     if not isinstance(values, list):
         values = []
+    if not values:
+        for key in (dataset, "income_statement", "balance_sheet", "cash_flow", "dividends", "earnings", "recommendations", "price_target"):
+            candidate = payload.get(key) if isinstance(payload, dict) else None
+            if isinstance(candidate, list):
+                values = candidate
+                break
+    record = payload if isinstance(payload, dict) and not payload.get("status") else []
     return {
         "symbol": symbol, "exchange_code": exchange, "dataset": dataset,
-        "period": period, "data": values if values else (payload if isinstance(payload, dict) and not payload.get("status") else []),
+        "period": period, "data": values if values else record,
         "meta": payload.get("meta") or {}, "source": "twelve-data",
         "data_status": "reference", "observed_at": datetime.now(timezone.utc).isoformat(),
     }
