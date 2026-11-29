@@ -5,8 +5,9 @@ from urllib.parse import urlparse
 from .database import Database
 from .migrations import migrate
 from .security import hash_password,verify_password,issue_token,read_token
-from .marketdata import instruments, ingest_demo, latest, quote, sources
+from .marketdata import instruments, ingest_demo, latest, quote, sources, upsert_discovered_instruments
 from .trading import submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
+from .providers import refresh_quotes, yahoo_candles, rss_news, provider_health, search_catalog, exchange_market_state, provider_usage, refresh_instrument_quote, global_exchange_catalog
 from .news import create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
 ENV=os.getenv('GSS_ENV','development').lower()
 SECRET=os.getenv('GSS_TOKEN_SECRET','')
@@ -38,13 +39,18 @@ def send(h,status,obj):
 class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args): print('[GSS]',fmt%args)
  def _limited(self):
-  now=time.time(); key=(self.client_address[0],urlparse(self.path).path); window=int(now//60)
+  now=time.time(); path=urlparse(self.path).path; key=(self.client_address[0],path); window=int(now//60)
+  provider_paths=('/markets/search','/markets/market-state','/markets/exchanges','/markets/candles','/markets/quotes','/markets/instruments/import')
+  limit=RATE_LIMIT
+  if path in provider_paths and provider_health()['twelve_data']['configured']:
+   try: limit=min(RATE_LIMIT,max(1,int(os.getenv('GSS_PROVIDER_API_PER_MINUTE','20'))))
+   except ValueError: limit=min(RATE_LIMIT,20)
   with _RATE_LOCK:
    for k,v in list(_RATE_BUCKETS.items()):
     if v[0]<window-1: _RATE_BUCKETS.pop(k,None)
    bucket=_RATE_BUCKETS.get(key,(window,0))
    if bucket[0]!=window: bucket=(window,0)
-   if bucket[1]>=RATE_LIMIT: return True
+   if bucket[1]>=limit: return True
    _RATE_BUCKETS[key]=(window,bucket[1]+1)
   return False
  def _guard(self):
@@ -100,6 +106,9 @@ class Handler(BaseHTTPRequestHandler):
   if not self._guard(): return
   try:
    p=urlparse(self.path).path
+   provider_backed_paths=('/markets/search','/markets/market-state','/markets/exchanges','/markets/candles','/markets/quotes')
+   if p in provider_backed_paths and provider_health()['twelve_data']['configured']:
+    self.require()
    if p in ('/','/app','/admin-ui') or p.startswith('/assets/'):
     rel='admin.html' if p=='/admin-ui' else ('index.html' if p in ('/','/app') else p.lstrip('/'))
     target=(WEB_ROOT/rel).resolve()
@@ -113,31 +122,90 @@ class Handler(BaseHTTPRequestHandler):
     except Exception:return send(self,503,{'status':'not_ready','database':'unavailable'})
    if p=='/health':return send(self,200,{'status':'ok','service':'Global Stock Simulator','version':VERSION,'phase':'multiplatform-clients-admin','licensed_feed_connected':False,'news_provider_connected':False})
    if p=='/markets/exchanges':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    provider_error=None
+    try: provider_rows=global_exchange_catalog(q.get('country',[None])[0])
+    except Exception as exc:
+     provider_rows=[];provider_error=str(exc)[:140]
+    if provider_rows:
+     return send(self,200,{'items':provider_rows,'source':'twelve-data-exchanges','data_status':'reference','complete_universe':True,'provider_error':None})
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM exchanges ORDER BY code')]
-    return send(self,200,{'items':rows})
+    if q.get('country',[None])[0]:
+     country=q['country'][0].casefold()
+     rows=[x for x in rows if country in x['country'].casefold()]
+    return send(self,200,{'items':rows,'source':'local-starter-catalogue','data_status':'reference','complete_universe':False,'provider_error':provider_error})
    if p=='/markets/instruments':
     from urllib.parse import parse_qs
     q=parse_qs(urlparse(self.path).query)
     return send(self,200,{'items':instruments(DB,q.get('q',[None])[0],q.get('exchange',[None])[0],q.get('limit',[100])[0]),'complete_universe':False})
-   if p=='/markets/quotes':return send(self,200,{'items':latest(DB),'licensed_live_feed_connected':False})
+   if p=='/markets/search':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    term=str(q.get('q',[''])[0]).strip()
+    if not term or len(term)>80: return send(self,400,{'error':'q must contain 1 to 80 characters'})
+    limit=min(max(int(q.get('limit',[30])[0]),1),120)
+    provider_error=None
+    try: items=search_catalog(term,limit)
+    except Exception as exc:
+     items=[];provider_error=str(exc)[:140]
+    if not items:
+     items=[dict(x,source='local-starter-catalogue',data_status='reference') for x in instruments(DB,term,limit=limit)]
+    source='twelve-data-symbol-search' if items and items[0].get('source')=='twelve-data-symbol-search' else 'local-starter-catalogue'
+    return send(self,200,{'items':items,'source':source,'provider_error':provider_error,'complete_universe':False,'query':term})
+   if p=='/markets/market-state':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    provider_error=None
+    try: rows=exchange_market_state(q.get('exchange',[None])[0],q.get('country',[None])[0])
+    except Exception as exc:
+     rows=[];provider_error=str(exc)[:140]
+    return send(self,200,{'items':rows,'data_status':'reference' if rows else 'unavailable','source':'twelve-data-market-state' if rows else None,'provider_error':provider_error,'complete':False})
+   if p=='/markets/quotes':
+    state=refresh_quotes(DB)
+    items=latest(DB,500)
+    statuses={x.get('data_status','unavailable') for x in items}
+    data_status=(next(iter(statuses)) if len(statuses)==1 else ('mixed' if statuses else 'unavailable'))
+    return send(self,200,{'items':items,'data_status':data_status,'source':'provider-adapters','observed_at':state.get('refreshed_at'),'refresh':state,'licensed_live_feed_connected':False})
    if p.startswith('/markets/quote/'):
-    item=quote(DB,p.rsplit('/',1)[-1])
-    return send(self,200,{'quote':item} if item else {'error':'Quote not found'},200 if item else 404)
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    item=quote(DB,p.rsplit('/',1)[-1],q.get('exchange',[None])[0])
+    return send(self,200 if item else 404,{'quote':item} if item else {'error':'Quote not found'})
    if p=='/markets/candles':
     from urllib.parse import parse_qs
     q=parse_qs(urlparse(self.path).query)
     with DB.connect() as c:
-     rows=[dict(x) for x in c.execute('SELECT mc.*,i.symbol,i.exchange_code FROM market_candles mc JOIN instruments i ON i.id=mc.instrument_id WHERE i.symbol=? AND mc.interval=? ORDER BY mc.candle_time DESC LIMIT 500',(q.get('symbol',[''])[0].upper(),q.get('interval',['1d'])[0]))]
-    return send(self,200,{'items':rows,'note':'No provider ingestion configured'})
+     sql='SELECT mc.*,i.symbol,i.exchange_code FROM market_candles mc JOIN instruments i ON i.id=mc.instrument_id WHERE i.symbol=? AND mc.interval=?'
+     args=[q.get('symbol',[''])[0].upper(),q.get('interval',['1d'])[0]]
+     if q.get('exchange',[None])[0]:
+      sql+=' AND i.exchange_code=?';args.append(q.get('exchange',[None])[0].upper())
+     sql+=' ORDER BY mc.candle_time DESC LIMIT 500'
+     rows=[dict(x, time=x['candle_time']) for x in c.execute(sql,args)]
+    rows.reverse()
+    provider_error=None
+    if not rows:
+     instrument=instruments(DB,q.get('symbol',[''])[0],q.get('exchange',[None])[0],limit=1)
+     if instrument:
+      try: rows=yahoo_candles(instrument[0]['symbol'],instrument[0]['exchange_code'],q.get('interval',['1d'])[0])
+      except Exception as exc:
+       rows=[];provider_error=str(exc)[:140]
+    statuses={x.get('data_status','unavailable') for x in rows}
+    data_status=next(iter(statuses)) if len(statuses)==1 else ('mixed' if statuses else 'unavailable')
+    provider_names=sorted({x.get('source','') for x in rows if x.get('source')})
+    return send(self,200,{'items':rows,'data_status':data_status,'source':'+'.join(provider_names) if provider_names else None,'observed_at':rows[-1].get('time') if rows else None,'provider_error':provider_error})
    if p=='/markets/fx':
     with DB.connect() as c: rows=[dict(x) for x in c.execute('SELECT * FROM fx_rates ORDER BY id DESC LIMIT 100')]
     return send(self,200,{'items':rows,'note':'No FX feed configured; no synthetic rates are created'})
-   if p=='/markets/providers':return send(self,200,{'items':sources(DB),'licensed_provider_configured':False})
+   if p=='/markets/providers':return send(self,200,{'items':sources(DB),'licensed_provider_configured':False,'provider_health':provider_health()})
    if p=='/news/articles':
     from urllib.parse import parse_qs
     q=parse_qs(urlparse(self.path).query)
     items=get_articles(DB,'published',q.get('symbol',[None])[0],q.get('category',[None])[0],q.get('article_type',[None])[0],q.get('q',[None])[0],q.get('limit',[50])[0],True)
-    return send(self,200,{'items':items,'live_provider_connected':False,'note':'Only reviewed, attributed articles are shown; no live news provider is connected'})
+    live=rss_news()
+    seen={x.get('canonical_url') for x in items}
+    items += [x for x in live if x['canonical_url'] not in seen]
+    return send(self,200,{'items':items[:100],'data_status':'delayed' if live else 'unavailable','source':'yahoo-finance-rss+google-news-rss' if live else None,'observed_at':live[0]['observed_at'] if live else None,'refresh':{'status':'ok' if live else 'unavailable','items':len(live)}})
    if p.startswith('/news/article/'):
     item=get_article(DB,int(p.rsplit('/',1)[-1]))
     return send(self,200 if item else 404,{'article':item} if item else {'error':'Article not found'})
@@ -161,6 +229,9 @@ class Handler(BaseHTTPRequestHandler):
     return send(self,200,{'inserted_quotes':ingest_demo(DB),'data_status':'demo','warning':'Synthetic fixtures only; not real market prices'})
    if p=='/admin/marketdata/providers':
     self.require('owner');return send(self,200,{'items':sources(DB)})
+   if p=='/admin/marketdata/usage':
+    self.require('owner')
+    return send(self,200,provider_usage())
    if p=='/admin/config/capital':
     self.require('owner');return send(self,200,{'default_capital_minor':DB.default_capital(),'currency':'CNY'})
    if p=='/admin/trading/config':
@@ -250,8 +321,29 @@ class Handler(BaseHTTPRequestHandler):
    if p=='/admin/trading/config':
     actor=self.require('owner'); fee=d.get('fee_bps')
     set_fee_bps(DB,fee); return send(self,200,{'fee_bps':fee,'fee_percent':fee/100})
+   if p=='/markets/instruments/import':
+    self.require()
+    symbol=str(d.get('symbol','')).strip().upper()
+    exchange_code=str(d.get('exchange_code','')).strip().upper()
+    if not symbol or len(symbol)>32:return send(self,400,{'error':'Valid symbol required'})
+    try: matches=[x for x in search_catalog(symbol,120) if x['symbol'].upper()==symbol]
+    except Exception: matches=[]
+    if exchange_code: matches=[x for x in matches if x['exchange_code']==exchange_code]
+    if not matches:
+     local=[x for x in instruments(DB,symbol,exchange_code,120) if x['symbol'].upper()==symbol]
+     if len(local)==1:
+      quote_state=refresh_instrument_quote(DB,local[0])
+      item=dict(local[0],source='local-starter-catalogue')
+      return send(self,200,{'instrument':item,'quote_refresh':quote_state,'note':'Local catalogue item; no provider security-master import was required'})
+     if len(local)>1:return send(self,409,{'error':'Symbol exists on multiple exchanges; specify exchange_code','matches':local[:20]})
+     return send(self,404,{'error':'No exact provider or local symbol match; verify symbol and exchange'})
+    if len(matches)>1:return send(self,409,{'error':'Symbol exists on multiple exchanges; specify exchange_code','matches':matches[:20]})
+    imported=upsert_discovered_instruments(DB,matches)
+    if not imported:return send(self,400,{'error':'Provider symbol record failed validation'})
+    quote_state=refresh_instrument_quote(DB,imported[0])
+    return send(self,201,{'instrument':imported[0],'quote_refresh':quote_state,'note':'A provider quote may be unavailable outside the supported entitlement or market session'})
    if p=='/trading/orders':
-    u=self.require(); result=submit_order(DB,u['id'],str(d.get('symbol','')),d.get('side'),d.get('quantity'),d.get('order_type','market'),d.get('limit_price'))
+    u=self.require(); result=submit_order(DB,u['id'],str(d.get('symbol','')),d.get('side'),d.get('quantity'),d.get('order_type','market'),d.get('limit_price'),exchange_code=d.get('exchange_code'))
     return send(self,201,result)
    if p=='/admin/config/capital':
     actor=self.require('owner'); amount=d.get('amount_minor')

@@ -1,4 +1,4 @@
-# Global Stock Simulator API v0.5.0
+# Global Stock Simulator API v1.1.0
 Base URL `http://127.0.0.1:8080`; JSON; protected routes require `Authorization: Bearer <token>`.
 
 - `GET /health` — public health/version status.
@@ -16,7 +16,7 @@ Errors: 400 invalid input, 401 authentication failure, 403 insufficient role, 40
 
 Money is integer minor units (CNY fen), never floating point. The service has subsequent market, paper-trading, news and client modules documented below. MFA, email verification, rate limiting and password recovery are not yet implemented.
 
-\n# Phase 2 — Market Data API\n\n- `GET /markets/exchanges` — seeded exchange reference list.\n- `GET /markets/instruments?q=AAPL&exchange=XNAS&limit=100` — starter catalogue; not a complete global security master.\n- `GET /markets/quotes` — latest stored quotes.\n- `GET /markets/quote/AAPL` — latest stored quote for a symbol.\n- `GET /markets/candles?symbol=AAPL&interval=1d` — stored candles (empty until provider ingestion).\n- `GET /markets/fx` — FX rates (empty until provider ingestion).\n- `GET /markets/providers` — provider and entitlement state.\n- `POST /admin/marketdata/demo-ingest` — owner-only synthetic fixture ingestion; responses are always labelled `demo`.\n- `GET /admin/marketdata/providers` — owner-only provider status.\n\nNo licensed vendor credentials or exchange entitlements have been provided. No live or delayed feed is connected. This version offers polling APIs, not an operational WebSocket stream. Synthetic demo quotes are not real prices and must not be used for financial decisions or as real-market simulation fills.\n
+\n# Phase 2 — Market Data API\n\n- `GET /markets/exchanges` — seeded exchange reference list.\n- `GET /markets/instruments?q=AAPL&exchange=XNAS&limit=100` — starter catalogue; not a complete global security master.\n- `GET /markets/quotes` — latest provider/fixture quotes with `data_status`, `source`, `observed_at` and refresh status. Public sources are best-effort; fixtures remain labelled `demo`.\n- `GET /markets/quote/AAPL` — latest stored quote for a symbol.\n- `GET /markets/candles?symbol=AAPL&interval=1d` — candles for `1m`, `5m` or `1d`; Yahoo Finance fallback is labelled `delayed`.\n- `GET /markets/fx` — FX rates (empty until provider ingestion).\n- `GET /markets/providers` — provider and entitlement state, including safe provider diagnostics.\n- `POST /admin/marketdata/demo-ingest` — owner-only synthetic fixture ingestion; responses are always labelled `demo`.\n- `GET /admin/marketdata/providers` — owner-only provider status.\n\nNo exchange-specific real-time entitlements or redistribution rights have been verified. Twelve Data can be configured with an API key, but its quotes default to `delayed` until the operator verifies each exchange entitlement. Tencent public QT is used for currently mapped A/HK/US quote symbols and labelled `unverified`; these quotes are display-only and cannot be used for normal paper-trade fills. Yahoo Finance Chart is used as a delayed fallback for supported mapped exchanges. Coverage is not a complete global security master and these public sources have no SLA. This version offers polling APIs, not an operational WebSocket stream. Synthetic demo quotes are not real prices and must not be used for financial decisions or as real-market simulation fills.\n
 
 # Phase 3 — Paper Trading
 All routes below require a bearer token unless marked owner-only. Amounts are integer minor units; `quantity` is a positive integer number of shares.
@@ -58,6 +58,47 @@ Additional administration routes:
 - `POST /admin/users/status` — admin or higher body `{"user_id":12,"status":"active|suspended"}`. Non-owner admins may only manage ordinary user accounts. The service blocks suspending the last active owner and self-suspension.
 - `GET /admin/audit` — owner-only latest administrative role/status events.
 
-Android project: `android/` (Android Studio, JDK 17, compile SDK 34). It is a configurable WebView shell; enter the reachable server base URL. It does not embed a second API implementation. No APK is included; build locally.
+Android project: `android/` (Kotlin + Jetpack Compose Material 3, JDK 17, compile SDK 34). It is a native client without WebView. Bearer tokens are stored with EncryptedSharedPreferences; the API base URL is configurable. Build with `gradle --no-daemon -p android assembleDebug`.
 
 Design system: deep navy institutional-finance layout, cyan accent, compact data tables, restrained status colors and responsive mobile breakpoints. The same-origin clients are a functional development UI, not a final audited production frontend.
+\n\n## v1.0.0 provider response semantics\n\n- Quote and candle records carry source and `data_status`; public provider records are not exchange-authorized.\n- `real_time` is reserved for Twelve Data only after exchange-specific entitlement verification; Tencent public QT is `unverified`; Yahoo Finance data is `delayed`; synthetic fixtures remain `demo`.\n- News RSS records preserve `canonical_url`, provider source, `published_at`, `observed_at` and `data_status=delayed`. RSS fetch results are cached for five minutes.\n- Candle fallback supports `1m` (Yahoo 1-day range), `5m` (5-day range) and `1d` (1-month range); Yahoo availability and intraday history limits apply.\n
+
+## v1.1.0 — Optional global market-data provider
+
+- Configure `GSS_TWELVE_DATA_API_KEY` as a hosting secret to enable Twelve Data REST quote and candle requests. The key is never returned by the API.
+- Quote snapshots and `1m`, `5m`, `1d` candles are normalized to the simulator schema. Unsupported intervals are rejected.
+- `GSS_TWELVE_DATA_ENTITLEMENT` defaults to `delayed`. Set it to `real_time` only after verifying the vendor account's exchange-by-exchange real-time entitlement and display rights; an API key alone is not proof of entitlement.
+- Twelve Data failures on quote snapshots fall back to the existing Tencent/Yahoo adapters. Candle requests fall back to Yahoo if Twelve Data returns no bars.
+- `GET /markets/providers` includes `provider_health.twelve_data.configured`, `entitlement`, `transport`, plus explicit false flags for WebSocket and licensed global feed status.
+- This integration does not yet synchronize a complete global security master or provide WebSocket streaming. Provider coverage, quotas and redistribution rights depend on the account and contract.
+
+
+## v1.1.0 — Global catalog discovery and exchange-aware data
+
+- `GET /markets/exchanges?country=United%20States` — provider exchange reference catalog when Twelve Data is configured; otherwise returns the local starter exchanges. Response includes `source`, `data_status=reference`, and `complete_universe`.
+- `GET /markets/search?q=Apple&limit=40` — search Twelve Data's global symbol directory (1 provider search request, cached for up to six hours). Without a configured key, searches only the local starter catalog. Search results are reference data, not quotes.
+- `POST /markets/instruments/import` — authenticated user route; body `{"symbol":"AAPL","exchange_code":"XNAS"}`. Requires an exact symbol and exchange match, imports the instrument into the shared security master, and attempts a one-symbol quote refresh. If the provider returns multiple listings for the symbol, the caller must choose the exchange MIC. Existing starter symbols can be opened without a provider key.
+- `GET /markets/market-state?exchange=XNAS` — provider exchange state when configured; results are cached for 60 seconds. Unavailable provider state is returned as unavailable; the server does not infer market-open status from local time.
+- `GET /markets/quote/{symbol}?exchange=XNAS` — optional MIC qualifier for duplicate tickers.
+- `GET /markets/candles?symbol=AAPL&exchange=XNAS&interval=1m` — optional MIC qualifier; response preserves per-candle source and data status, and returns chronological points.
+- `GET /admin/marketdata/usage` — owner-only provider usage and plan diagnostic. The API key is never returned.
+- `POST /trading/orders` accepts optional `exchange_code` so identical tickers on different exchanges resolve to the selected instrument.
+
+Twelve Data is called with its documented `Authorization: apikey …` header; the key is not placed in URLs or returned in responses. REST quote and candle access requires `GSS_TWELVE_DATA_API_KEY`. The adapter defaults to `GSS_TWELVE_DATA_ENTITLEMENT=delayed`. Set it to `real_time` only after verifying the specific exchange real-time entitlement and data-display rights in the provider account. A successful API call or API key does not itself prove entitlement.
+
+The provider's exchange list includes symbols and exchanges allowed by the account plan. Global search is demand-driven, not a full local mirror: only selected/imported securities are added to the simulator's local database. This build still uses REST polling, not a connected WebSocket stream. It does not provide universal global coverage, quote redistribution rights, continuous matching of resting limit orders, or real-money brokerage execution.
+
+
+### Polling budget and stale-trade protection
+
+- When Twelve Data is configured, quote polling defaults to 2,400 seconds (40 minutes) and 16 securities per refresh batch. The batch rotates through the active instrument catalogue so a large imported universe is refreshed over multiple cycles. Override with `GSS_TWELVE_DATA_POLL_SECONDS` and `GSS_TWELVE_DATA_MAX_QUOTES_PER_REFRESH` after checking the plan's API credits.
+- This is a conservative REST-polling default for limited plans, not a real-time stream. Basic plan daily request limits and endpoint weights still apply to symbol search, candles, exchange state and exchange catalog requests.
+- Paper trading checks the quote's server receive timestamp. Defaults: real-time quotes max age 3,600 seconds, delayed quotes 86,400 seconds, end-of-day quotes 604,800 seconds. Older or timestamp-less quotes are rejected before a fill. Tune with `GSS_REALTIME_MAX_AGE_SECONDS`, `GSS_DELAYED_MAX_AGE_SECONDS`, and `GSS_EOD_MAX_AGE_SECONDS`.
+- The exchange-qualified `exchange_code` is used for import, quote lookup, K-line lookup and paper-order selection so duplicate symbols across venues do not accidentally resolve to the first record.
+
+
+### Provider endpoint protection and request caching
+
+When Twelve Data is configured, provider-backed catalog search, exchange catalog, exchange market state, quotes and candles require an authenticated user session or Bearer token. Provider endpoints are throttled per client IP by `GSS_PROVIDER_API_PER_MINUTE` (default 20 requests/minute); the normal API limiter still applies. Local starter-catalog search and exchange-list fallback remain available without a vendor key.
+
+Candle responses are cached by symbol, exchange MIC and interval (45 seconds for 1m, 120 seconds for 5m, and 900 seconds for 1d). Single-instrument import quote refresh has a 60-second cooldown. Owner-only API usage diagnostics are cached for 10 minutes. These controls reduce accidental quota exhaustion but do not replace vendor-plan limits or a production distributed cache.
