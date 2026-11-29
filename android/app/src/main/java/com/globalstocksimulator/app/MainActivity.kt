@@ -1442,7 +1442,7 @@ private fun ProfileScreen(me: Me?, onLogout: () -> Unit, quotes: List<Quote>, ba
                 Text("退出登录", color = Down)
             }
         }
-        item { Text("Global Stock Simulator v1.1.0 · 原生 Android", color = TextMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp)) }
+        item { Text("Global Stock Simulator v1.2.0 · 原生 Android", color = TextMuted, fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp)) }
     }
 }
 
