@@ -193,4 +193,50 @@ class CookieSessionHttpTests(unittest.TestCase):
         self.assertEqual(payload["data_status"],"unavailable")
         self.assertEqual(payload["provider_error"],"no feed")
 
+
+    def test_snapshot_endpoint_returns_bid_ask_and_source_metadata(self):
+        user=server.DB.register("snapshot-terminal@example.invalid",hash_password("long-password-snapshot"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample={"status":"ok","quote":{"price":210.0,"bid":209.9,"ask":210.1,"day_high":212.0,"day_low":205.0,"source":"twelve-data","data_status":"delayed","observed_at":"2026-11-28T10:00:00Z","received_at":"2026-11-28T10:00:01Z"}}
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":True}}), patch.object(server,"refresh_instrument_quote",return_value=sample):
+            status,_,body=self.request("GET","/markets/snapshot?symbol=AAPL&exchange=XNAS",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertEqual(payload["quote"]["bid"],209.9)
+        self.assertEqual(payload["quote"]["ask"],210.1)
+        self.assertFalse(payload["market_depth"]["level2_supported"])
+
+    def test_technical_indicator_endpoint_is_exchange_qualified(self):
+        user=server.DB.register("technical-terminal@example.invalid",hash_password("long-password-technical"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        sample={"symbol":"AAPL","exchange_code":"XNAS","indicator":"RSI","items":[{"time":"2026-11-28T10:00:00Z","rsi":55.2}],"source":"twelve-data","data_status":"delayed"}
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":True}}), patch.object(server,"technical_indicator",return_value=sample) as provider:
+            status,_,body=self.request("GET","/markets/technicals?symbol=AAPL&exchange=XNAS&indicator=rsi&period=14",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        self.assertTrue(json.loads(body)["available"])
+        provider.assert_called_once_with("AAPL","XNAS","1d","rsi",14)
+
+    def test_fundamentals_endpoint_returns_unavailable_when_plan_rejects_dataset(self):
+        user=server.DB.register("fundamentals-terminal@example.invalid",hash_password("long-password-fundamentals"))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        with patch.object(server,"provider_health",return_value={"twelve_data":{"configured":True}}), patch.object(server,"fundamental_data",side_effect=ValueError("Insufficient credits or plan access")):
+            status,_,body=self.request("GET","/markets/fundamentals?symbol=AAPL&exchange=XNAS&type=income_statement",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertFalse(payload["available"])
+        self.assertEqual(payload["data_status"],"unavailable")
+        self.assertIn("plan",payload["note"])
+
+    def test_market_depth_does_not_invent_level_two_sizes(self):
+        user=server.DB.register("depth-terminal@example.invalid",hash_password("long-password-depth"))
+        with server.DB.connect() as conn:
+            instrument=conn.execute("SELECT id FROM instruments WHERE symbol='AAPL' AND exchange_code='XNAS'").fetchone()
+            conn.execute("INSERT INTO market_quotes(instrument_id,price,bid,ask,volume,currency,data_status,source,observed_at) VALUES(?,200,199.9,200.1,1000,'USD','delayed','test-feed','2026-11-28T10:00:00Z')",(instrument["id"],))
+        token=issue_token(user["id"],user["role"],server.SECRET,server.TTL)
+        status,_,body=self.request("GET","/markets/depth?symbol=AAPL&exchange=XNAS",headers={"Authorization":"Bearer "+token})
+        self.assertEqual(status,200)
+        payload=json.loads(body)
+        self.assertFalse(payload["level2_supported"])
+        self.assertIsNone(payload["bids"][0]["size"])
+
 if __name__=="__main__": unittest.main()
