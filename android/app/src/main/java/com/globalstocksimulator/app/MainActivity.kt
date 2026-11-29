@@ -1148,14 +1148,15 @@ private fun LocalTechnicalSummary(candles: List<Candle>) {
 private fun IndicatorResultCard(root: JsonObject?, indicator: String) {
     val items = root?.getAsJsonArray("items")
     val available = root?.get("available")?.asBoolean ?: false
+    val rows = items?.mapNotNull { element -> if (element.isJsonObject) element.asJsonObject else null } ?: emptyList()
     Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
             Text("${indicator.uppercase()} 指标序列", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-            if (!available || items == null || items.size() == 0) {
+            if (!available || rows.isEmpty()) {
                 Text(root?.string("provider_error") ?: root?.string("note") ?: "当前套餐或市场不支持此项指标。", color = TextMuted, fontSize = 11.sp)
             } else {
-                items.take(24).forEach { element ->
-                    val row = element.asJsonObject
+                IndicatorMiniChart(rows)
+                rows.takeLast(24).forEach { row ->
                     val values = row.entrySet().filter { it.key != "time" }.map { it.key to it.value.toString().trim('"') }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(row.string("time").take(16), color = TextMuted, fontSize = 9.sp)
@@ -1165,6 +1166,49 @@ private fun IndicatorResultCard(root: JsonObject?, indicator: String) {
             }
             Text("数据源：${root?.string("source") ?: "Twelve Data"} · 状态 ${root?.string("data_status") ?: "unavailable"}", color = TextMuted, fontSize = 9.sp)
         }
+    }
+}
+
+@Composable
+private fun IndicatorMiniChart(rows: List<JsonObject>) {
+    val numericKeys = remember(rows) {
+        rows.firstOrNull()?.entrySet()?.filter { (key, value) ->
+            key != "time" && !value.isJsonNull && runCatching { value.asDouble }.isSuccess
+        }?.map { it.key } ?: emptyList()
+    }
+    val key = numericKeys.firstOrNull()
+    val values = remember(rows, key) { if (key == null) emptyList() else rows.mapNotNull { it.doubleOrNull(key) } }
+    if (values.size < 2) {
+        Text("该指标返回点数不足，暂不绘制曲线。", color = TextMuted, fontSize = 10.sp)
+        return
+    }
+    val minValue = values.minOrNull() ?: 0.0
+    val maxValue = values.maxOrNull() ?: 0.0
+    val range = max(maxValue - minValue, 0.000001)
+    Canvas(Modifier.fillMaxWidth().height(112.dp)) {
+        val left = 5.dp.toPx()
+        val right = size.width - 5.dp.toPx()
+        val top = 8.dp.toPx()
+        val bottom = size.height - 8.dp.toPx()
+        for (line in 0..3) {
+            val y = top + (bottom - top) * line / 3f
+            drawLine(TextMuted.copy(alpha = 0.17f), Offset(left, y), Offset(right, y), 0.7.dp.toPx())
+        }
+        val path = Path()
+        val step = (right - left) / (values.size - 1).coerceAtLeast(1)
+        values.forEachIndexed { index, value ->
+            val x = left + index * step
+            val y = bottom - ((value - minValue) / range).toFloat() * (bottom - top)
+            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        drawPath(path, Cyan, style = Stroke(width = 2.dp.toPx()))
+        val lastY = bottom - ((values.last() - minValue) / range).toFloat() * (bottom - top)
+        drawCircle(Cyan, radius = 3.dp.toPx(), center = Offset(right, lastY))
+    }
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(key ?: "指标", color = TextMuted, fontSize = 9.sp)
+        Text("最新 ${String.format(Locale.US, "%.4f", values.last())}", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Text("区间 ${String.format(Locale.US, "%.4f", minValue)}—${String.format(Locale.US, "%.4f", maxValue)}", color = TextMuted, fontSize = 9.sp)
     }
 }
 
