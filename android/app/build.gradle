@@ -2,7 +2,7 @@ plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
 android {
  namespace 'com.globalstocksimulator.app'
  compileSdk 34
- defaultConfig { applicationId 'com.globalstocksimulator.app'; minSdk 26; targetSdk 34; versionCode 110; versionName '1.1.0' }
+ defaultConfig { applicationId 'com.globalstocksimulator.app'; minSdk 26; targetSdk 34; versionCode 120; versionName '1.2.0' }
  buildFeatures { compose true }
  composeOptions { kotlinCompilerExtensionVersion '1.5.8' }
  kotlinOptions { jvmTarget = '17' }
