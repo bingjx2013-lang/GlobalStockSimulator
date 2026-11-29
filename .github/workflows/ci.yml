@@ -77,7 +77,7 @@ jobs:
           retention-days: 30
 
   package-release-assets:
-    needs: [tests, postgres-integration, android-debug]
+    needs: [tests, postgres-integration]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -88,18 +88,12 @@ jobs:
           python-version: '3.11'
       - name: Install Word log dependency
         run: python -m pip install python-docx
-      - name: Download validated Android APK
-        uses: actions/download-artifact@v4
-        with:
-          name: GlobalStockSimulator-v1.1.0-android-debug
-          path: build-apk
-      - name: Package source, network patch, Word update log and checksums
+      - name: Package source, network patch, Word update log and checksums (Android APK built separately)
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p dist/network_patch
           git archive --format=zip --output=dist/GlobalStockSimulator_v1.1.0_Source.zip HEAD
-          cp build-apk/app-debug.apk dist/GlobalStockSimulator_v1.1.0_android-debug.apk
           git archive --format=tar HEAD VERSION.txt .env.example render.yaml docs/API.md gss tests | tar -x -C dist/network_patch
           git diff --binary 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- VERSION.txt .env.example render.yaml docs/API.md gss tests > dist/network_patch/GlobalStockSimulator_v1.1.0_NetworkPatch.patch
           git diff --name-status 39f6d37611db26dab012f3a9a1f9263b2546281b HEAD -- VERSION.txt .env.example render.yaml docs/API.md gss tests > dist/network_patch/CHANGED_FILES.txt
@@ -134,11 +128,11 @@ jobs:
           doc.add_paragraph("Android 产物为 unsigned/debug APK，仅供测试安装。")
           doc.save("dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx")
           PY
-          sha256sum dist/GlobalStockSimulator_v1.1.0_Source.zip dist/GlobalStockSimulator_v1.1.0_android-debug.apk dist/GlobalStockSimulator_v1.1.0_NetworkPatch.zip dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx > dist/SHA256SUMS.txt
+          sha256sum dist/GlobalStockSimulator_v1.1.0_Source.zip dist/GlobalStockSimulator_v1.1.0_NetworkPatch.zip dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx > dist/SHA256SUMS.txt
       - name: Upload v1.1.0 release-candidate package
         uses: actions/upload-artifact@v4
         with:
-          name: GlobalStockSimulator-v1.1.0-release-candidate
+          name: GlobalStockSimulator-v1.1.0-source-network-update-log
           path: dist/*
           if-no-files-found: error
           retention-days: 30
