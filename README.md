@@ -1,4 +1,4 @@
-# Global Stock Simulator v1.1.0 — Native Android + multi-provider market data
+# Global Stock Simulator v1.2.0 — Pro market terminal and rich market data
 Runnable development backend for public registration, role-based administration, configurable virtual capital, market-data catalogue and a cash-equity paper-trading engine. Python 3.10+. SQLite is available for local development; psycopg v3 is used when `GSS_DATABASE_URL` selects PostgreSQL.
 
 ## v0.7.0 security operations candidate
@@ -66,3 +66,15 @@ Phase 5 details: `docs/PHASE5.md`. Web client: `/`; administration console: `/ad
 - Twelve Data defaults to `delayed`. Set `GSS_TWELVE_DATA_ENTITLEMENT=real_time` only after independently confirming exchange-specific real-time entitlements and data-display rights; a key alone is not proof.
 - `GET /markets/exchanges` returns the provider exchange directory when configured; `GET /markets/market-state` returns provider market state. `GET /admin/marketdata/usage` is owner-only and never returns API credentials.
 - The local catalogue is expanded on demand, not mirrored in full. With Twelve Data configured, REST quote polling defaults to one batch of up to 16 instruments every 40 minutes, rotating through larger catalogues to conserve API credits. This is not tick-by-tick streaming; WebSocket access is a separate plan-gated follow-up. Paper-trade fills reject quotes older than their configured receive-age threshold. Continuous limit-order matching, licensed redistribution and live brokerage execution are not included.
+
+
+## v1.2.0 — Pro market terminal and detailed analytics
+
+- Android security detail is now a multi-panel market terminal: overview, interactive OHLC candlesticks, volume columns, MA5/MA20 overlays, selected-candle OHLCV values, technical indicators, company profile/statistics and financial statement tabs.
+- New authenticated APIs: `GET /markets/snapshot`, `GET /markets/depth`, `GET /markets/movers`, `GET /markets/technicals`, and `GET /markets/fundamentals`.
+- Quote snapshots expose available day open/high/low, previous close, bid/ask, volume, average volume and 52-week range fields supplied by the configured provider.
+- Candle interval options are 1m, 5m, 15m, 1h, 1d and 1w when the configured provider/account supports them. Unsupported provider intervals return unavailable; they are not fabricated.
+- Provider technical indicators include SMA, EMA, RSI, MACD, Bollinger Bands and ATR. Company data includes profile, statistics, dividends, earnings, price target/recommendations and income statement, balance sheet and cash-flow datasets when the vendor plan supports them.
+- Gainers/losers are calculated only from locally imported instruments with available quotes; they are not presented as a complete exchange-wide leaderboard.
+- The depth endpoint displays only available best bid/ask quotes. A complete Level 2 order book, queue sizes, time-and-sales tape and exchange-authorized depth feed are not connected in this release. The UI explicitly marks this limitation.
+- All detail pages carry source, data status and observation time where supplied. Twelve Data defaults to delayed; public Tencent quotes remain unverified/display-only; Yahoo Finance remains delayed. No unverified or fabricated price/depth data is used for normal simulated fills.
