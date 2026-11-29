@@ -66,6 +66,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -86,6 +88,7 @@ import retrofit2.HttpException
 import java.text.SimpleDateFormat
 import java.util.Locale
 import kotlin.math.max
+import kotlin.math.abs
 
 private val Navy = Color(0xFF061522)
 private val Panel = Color(0xFF0E2333)
@@ -562,100 +565,360 @@ private fun QuoteDetailScreen(
     onOrderPlaced: () -> Unit
 ) {
     var candles by remember { mutableStateOf<List<Candle>>(emptyList()) }
+    var snapshot by remember { mutableStateOf<JsonObject?>(null) }
+    var depth by remember { mutableStateOf<JsonObject?>(null) }
     var loading by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var orderSide by remember { mutableStateOf<String?>(null) }
     var interval by remember { mutableStateOf("1d") }
+    var chartStyle by remember { mutableStateOf("candle") }
+    var activePanel by remember { mutableStateOf("chart") }
+    var selectedCandle by remember { mutableIntStateOf(-1) }
+    var indicator by remember { mutableStateOf("rsi") }
+    var indicatorData by remember { mutableStateOf<JsonObject?>(null) }
+    var indicatorLoading by remember { mutableStateOf(false) }
+    var companyProfile by remember { mutableStateOf<JsonObject?>(null) }
+    var companyStatistics by remember { mutableStateOf<JsonObject?>(null) }
+    var companyLoading by remember { mutableStateOf(false) }
+    var financialType by remember { mutableStateOf("income_statement") }
+    var financialPeriod by remember { mutableStateOf("quarterly") }
+    var financialData by remember { mutableStateOf<JsonObject?>(null) }
+    var financialLoading by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+    val auth = "Bearer $token"
 
     LaunchedEffect(quote.symbol, quote.exchange, interval) {
         loading = true
+        error = null
+        selectedCandle = -1
         try {
-            candles = withContext(Dispatchers.IO) { parseCandles(api.candles("Bearer $token", quote.symbol, interval, quote.exchange)) }
+            val chart = withContext(Dispatchers.IO) { api.candles(auth, quote.symbol, interval, quote.exchange) }
+            candles = parseCandles(chart)
+            if (candles.isEmpty()) error = chart.string("provider_error").ifBlank { "当前周期暂无可用 K 线" }
         } catch (e: Exception) {
+            candles = emptyList()
             error = friendlyError(e)
-        } finally {
-            loading = false
+        }
+        try {
+            val result = withContext(Dispatchers.IO) { api.snapshot(auth, quote.symbol, quote.exchange) }
+            snapshot = result.getAsJsonObject("quote")
+        } catch (_: Exception) {
+            snapshot = null
+        }
+        try {
+            depth = withContext(Dispatchers.IO) { api.depth(auth, quote.symbol, quote.exchange) }
+        } catch (_: Exception) {
+            depth = null
+        }
+        loading = false
+    }
+
+    LaunchedEffect(activePanel, indicator, quote.symbol, quote.exchange, interval) {
+        if (activePanel == "technical") {
+            indicatorLoading = true
+            indicatorData = null
+            try {
+                indicatorData = withContext(Dispatchers.IO) {
+                    api.technicals(auth, quote.symbol, quote.exchange, interval, indicator, 14)
+                }
+            } catch (e: Exception) {
+                indicatorData = JsonObject().apply {
+                    addProperty("available", false)
+                    addProperty("provider_error", friendlyError(e))
+                }
+            } finally {
+                indicatorLoading = false
+            }
         }
     }
 
+    LaunchedEffect(activePanel, quote.symbol, quote.exchange) {
+        if (activePanel == "company" && companyProfile == null) {
+            companyLoading = true
+            try {
+                companyProfile = withContext(Dispatchers.IO) {
+                    api.fundamentals(auth, quote.symbol, quote.exchange, "profile")
+                }
+                companyStatistics = withContext(Dispatchers.IO) {
+                    api.fundamentals(auth, quote.symbol, quote.exchange, "statistics")
+                }
+            } catch (_: Exception) {
+                // Each dataset carries its own availability/error state.
+            } finally {
+                companyLoading = false
+            }
+        }
+    }
+
+    LaunchedEffect(activePanel, financialType, financialPeriod, quote.symbol, quote.exchange) {
+        if (activePanel == "financials") {
+            financialLoading = true
+            financialData = null
+            try {
+                financialData = withContext(Dispatchers.IO) {
+                    api.fundamentals(auth, quote.symbol, quote.exchange, financialType, financialPeriod, 8)
+                }
+            } catch (e: Exception) {
+                financialData = JsonObject().apply {
+                    addProperty("available", false)
+                    addProperty("provider_error", friendlyError(e))
+                }
+            } finally {
+                financialLoading = false
+            }
+        }
+    }
+
+    val snapshotQuote = snapshot
+    val dayOpen = snapshotQuote?.doubleOrNull("day_open")
+    val dayHigh = snapshotQuote?.doubleOrNull("day_high")
+    val dayLow = snapshotQuote?.doubleOrNull("day_low")
+    val previousClose = snapshotQuote?.doubleOrNull("previous_close")
+    val bestBid = snapshotQuote?.doubleOrNull("bid")
+    val bestAsk = snapshotQuote?.doubleOrNull("ask")
+    val displayPrice = snapshotQuote?.doubleOrNull("price") ?: quote.price
+
     Column(Modifier.fillMaxSize()) {
-        Row(Modifier.fillMaxWidth().background(Panel).padding(horizontal = 8.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().background(Panel).padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, contentDescription = "返回", tint = TextMain) }
             Column(Modifier.weight(1f)) {
                 Text(quote.symbol, color = TextMain, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-                Text(quote.name, color = TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${quote.name} · ${quote.exchange}", color = TextMuted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(statusLabel(quote.status), color = statusColor(quote.status), fontSize = 10.sp)
+            Column(horizontalAlignment = Alignment.End) {
+                Text(statusLabel(quote.status), color = statusColor(quote.status), fontSize = 10.sp)
+                Text(snapshotQuote?.string("source")?.ifBlank { quote.source } ?: quote.source, color = TextMuted, fontSize = 9.sp)
+            }
         }
-        LazyColumn(
-            Modifier.fillMaxSize(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+
+        Row(
+            Modifier.fillMaxWidth().background(Navy).padding(horizontal = 8.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(18.dp)) {
-                        Row(verticalAlignment = Alignment.Bottom) {
-                            Text(if (quote.price > 0) formatPrice(quote.price) else "—", color = TextMain, fontSize = 36.sp, fontWeight = FontWeight.Bold)
-                            Spacer(Modifier.width(10.dp))
-                            quote.changePct?.let {
-                                Text(
-                                    (if (it >= 0) "+" else "") + String.format(Locale.US, "%.2f%%", it),
-                                    color = if (it >= 0) Up else Down,
-                                    fontSize = 14.sp,
-                                    modifier = Modifier.padding(bottom = 7.dp)
-                                )
-                            }
-                        }
-                        Text("${quote.currency} · ${quote.exchange} · 来源 ${quote.source.ifBlank { "—" }}", color = TextMuted, fontSize = 11.sp)
-                        Text("观察时间 ${shortTime(quote.observedAt)}", color = TextMuted, fontSize = 10.sp)
-                    }
+            listOf("chart" to "行情", "technical" to "技术", "company" to "公司", "financials" to "财务").forEach { (key, label) ->
+                TextButton(
+                    onClick = { activePanel = key },
+                    modifier = Modifier.weight(1f),
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp, vertical = 4.dp)
+                ) {
+                    Text(label, color = if (activePanel == key) Cyan else TextMuted, fontSize = 12.sp, fontWeight = if (activePanel == key) FontWeight.Bold else FontWeight.Normal)
                 }
             }
-            item {
-                Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(18.dp)) {
-                    Column(Modifier.padding(14.dp)) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (interval == "1d") "近 1 个月 K 线" else "当日分时", color = TextMuted, fontSize = 11.sp)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                listOf("1m", "5m", "1d").forEach { value ->
-                                    TextButton(onClick = { interval = value }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                                        Text(value, color = if (interval == value) Cyan else TextMuted, fontSize = 11.sp)
+        }
+
+        when (activePanel) {
+            "chart" -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(verticalAlignment = Alignment.Bottom) {
+                                Text(if (displayPrice > 0) formatPrice(displayPrice) else "—", color = TextMain, fontSize = 32.sp, fontWeight = FontWeight.Bold)
+                                Spacer(Modifier.width(9.dp))
+                                quote.changePct?.let {
+                                    Text(
+                                        (if (it >= 0) "+" else "") + String.format(Locale.US, "%.2f%%", it),
+                                        color = if (it >= 0) Up else Down, fontSize = 14.sp,
+                                        modifier = Modifier.padding(bottom = 5.dp)
+                                    )
+                                }
+                            }
+                            Text("${quote.currency} · ${quote.exchange} · ${quote.name}", color = TextMuted, fontSize = 11.sp)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                MarketMetric("今开", dayOpen)
+                                MarketMetric("最高", dayHigh)
+                                MarketMetric("最低", dayLow)
+                                MarketMetric("昨收", previousClose)
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                MarketMetric("买一", bestBid)
+                                MarketMetric("卖一", bestAsk)
+                                MarketMetric("成交量", snapshotQuote?.doubleOrNull("volume"), compact = true)
+                                MarketMetric("均量", snapshotQuote?.doubleOrNull("average_volume"), compact = true)
+                            }
+                            Text(
+                                "行情来源 ${snapshotQuote?.string("source")?.ifBlank { quote.source } ?: quote.source.ifBlank { "—" }} · 观察 ${shortTime(snapshotQuote?.string("observed_at") ?: quote.observedAt)}",
+                                color = TextMuted, fontSize = 9.sp
+                            )
+                        }
+                    }
+                }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(11.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("价格走势 · OHLC", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    listOf("candle" to "K线", "line" to "分时线").forEach { (key, label) ->
+                                        TextButton(
+                                            onClick = { chartStyle = key },
+                                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp, vertical = 0.dp)
+                                        ) { Text(label, color = if (chartStyle == key) Cyan else TextMuted, fontSize = 10.sp) }
+                                    }
+                                }
+                            }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                listOf("1m", "5m", "15m", "1h", "1d", "1w").forEach { value ->
+                                    TextButton(
+                                        onClick = { interval = value },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 0.dp)
+                                    ) { Text(value, color = if (interval == value) Cyan else TextMuted, fontSize = 10.sp) }
+                                }
+                            }
+                            when {
+                                loading -> Box(Modifier.fillMaxWidth().height(270.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Cyan) }
+                                candles.size < 2 -> Box(Modifier.fillMaxWidth().height(270.dp), contentAlignment = Alignment.Center) {
+                                    Text(error ?: "暂无 K 线数据", color = TextMuted, fontSize = 12.sp)
+                                }
+                                else -> {
+                                    val selected = if (selectedCandle in candles.indices) candles[selectedCandle] else candles.last()
+                                    Text(
+                                        "${shortTime(selected.time)}  开 ${formatPrice(selected.open)}  高 ${formatPrice(selected.high)}  低 ${formatPrice(selected.low)}  收 ${formatPrice(selected.close)}  量 ${formatCompact(selected.volume)}",
+                                        color = TextMuted, fontSize = 9.sp, maxLines = 2
+                                    )
+                                    FinancialChart(
+                                        candles = candles,
+                                        style = chartStyle,
+                                        selectedIndex = selectedCandle,
+                                        onSelect = { selectedCandle = it },
+                                        modifier = Modifier.fillMaxWidth().height(245.dp)
+                                    )
+                                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        LegendDot(Up, "上涨")
+                                        LegendDot(Down, "下跌")
+                                        LegendDot(Cyan, "MA5")
+                                        LegendDot(Color(0xFFFFC857), "MA20")
+                                        LegendDot(TextMuted, "成交量")
                                     }
                                 }
                             }
                         }
-                        Spacer(Modifier.height(8.dp))
-                        if (loading) Box(Modifier.fillMaxWidth().height(170.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Cyan) }
-                        else if (candles.size < 2) Box(Modifier.fillMaxWidth().height(170.dp), contentAlignment = Alignment.Center) {
-                            Text(error ?: "暂无K线数据", color = TextMuted, fontSize = 12.sp)
-                        } else PriceChart(candles, Modifier.fillMaxWidth().height(170.dp))
                     }
                 }
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("盘口摘要", color = TextMain, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Column {
+                                    Text("最佳买价", color = TextMuted, fontSize = 10.sp)
+                                    Text(bestBid?.let { formatPrice(it) } ?: "暂无", color = Up, fontWeight = FontWeight.Bold)
+                                }
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text("最佳卖价", color = TextMuted, fontSize = 10.sp)
+                                    Text(bestAsk?.let { formatPrice(it) } ?: "暂无", color = Down, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Text(
+                                depth?.string("note") ?: "当前数据源未提供完整 Level 2 逐档委托簿；不展示绘制的假盘口。",
+                                color = TextMuted, fontSize = 10.sp
+                            )
+                            Text("52 周区间：${snapshotQuote?.doubleOrNull("fifty_two_week_low")?.let { formatPrice(it) } ?: "—"} — ${snapshotQuote?.doubleOrNull("fifty_two_week_high")?.let { formatPrice(it) } ?: "—"}", color = TextMuted, fontSize = 10.sp)
+                        }
+                    }
+                }
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = { orderSide = "buy" },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Up, contentColor = Navy)
+                        ) { Text("买入", fontWeight = FontWeight.Bold) }
+                        Button(
+                            onClick = { orderSide = "sell" },
+                            modifier = Modifier.weight(1f).height(48.dp),
+                            colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Down, contentColor = Navy)
+                        ) { Text("卖出", fontWeight = FontWeight.Bold) }
+                    }
+                }
+                item { EmptyCard("模拟交易 · 市价单按可用报价参考价撮合；限价单仅存储，不会自动追价。行情不构成投资建议。") }
             }
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Button(
-                        onClick = { orderSide = "buy" },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Up, contentColor = Navy)
-                    ) { Text("买入", fontWeight = FontWeight.Bold) }
-                    Button(
-                        onClick = { orderSide = "sell" },
-                        modifier = Modifier.weight(1f).height(48.dp),
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Down, contentColor = Navy)
-                    ) { Text("卖出", fontWeight = FontWeight.Bold) }
+            "technical" -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("技术指标", color = TextMain, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                listOf("sma", "ema", "rsi", "macd", "bbands", "atr").forEach { key ->
+                                    TextButton(
+                                        onClick = { indicator = key },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp)
+                                    ) { Text(key.uppercase(), color = if (indicator == key) Cyan else TextMuted, fontSize = 9.sp) }
+                                }
+                            }
+                            Text("指标来自供应商计算序列；可用性取决于 API 套餐。趋势指标不构成买卖信号。", color = TextMuted, fontSize = 10.sp)
+                        }
+                    }
+                }
+                item {
+                    if (indicatorLoading) Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Cyan) }
+                    else IndicatorResultCard(indicatorData, indicator)
+                }
+                item { LocalTechnicalSummary(candles) }
+            }
+            "company" -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item { if (companyLoading) Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Cyan) } }
+                item { JsonDataCard("公司概况", companyProfile, "profile") }
+                item { JsonDataCard("估值与经营指标", companyStatistics, "statistics") }
+            }
+            else -> LazyColumn(
+                Modifier.fillMaxSize(),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                item {
+                    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("财务报表", color = TextMain, fontWeight = FontWeight.Bold)
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                listOf("income_statement" to "利润表", "balance_sheet" to "资产负债", "cash_flow" to "现金流", "dividends" to "分红", "earnings" to "盈利").forEach { (key, label) ->
+                                    TextButton(
+                                        onClick = { financialType = key },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp)
+                                    ) { Text(label, color = if (financialType == key) Cyan else TextMuted, fontSize = 9.sp) }
+                                }
+                            }
+                            if (financialType in listOf("income_statement", "balance_sheet", "cash_flow")) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf("quarterly" to "季度", "annual" to "年度").forEach { (key, label) ->
+                                        TextButton(onClick = { financialPeriod = key }) {
+                                            Text(label, color = if (financialPeriod == key) Cyan else TextMuted, fontSize = 10.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                item {
+                    if (financialLoading) Box(Modifier.fillMaxWidth().height(150.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Cyan) }
+                    else JsonDataCard("报表明细", financialData, financialType)
                 }
             }
-            item { EmptyCard("模拟交易 · 市价单按当前参考价撮合；限价单仅存储，不会自动追价。") }
         }
     }
 
     val side = orderSide
     if (side != null) {
         OrderDialog(
-            quote = quote,
+            quote = quote.copy(price = displayPrice),
             side = side,
             onDismiss = { orderSide = null },
             onSubmit = { quantity, orderType, limitPrice, done ->
@@ -669,7 +932,7 @@ private fun QuoteDetailScreen(
                             addProperty("order_type", orderType)
                             if (orderType == "limit") addProperty("limit_price", limitPrice)
                         }
-                        withContext(Dispatchers.IO) { api.placeOrder("Bearer $token", body) }
+                        withContext(Dispatchers.IO) { api.placeOrder(auth, body) }
                         done(null)
                         onOrderPlaced()
                     } catch (e: Exception) {
@@ -682,33 +945,226 @@ private fun QuoteDetailScreen(
 }
 
 @Composable
-private fun PriceChart(candles: List<Candle>, modifier: Modifier = Modifier) {
-    val closes = candles.map { it.close }
-    val minValue = closes.minOrNull() ?: 0.0
-    val maxValue = closes.maxOrNull() ?: 0.0
-    val span = max(maxValue - minValue, 0.0001)
-    Canvas(modifier) {
-        val left = 4.dp.toPx()
-        val right = size.width - 4.dp.toPx()
-        val top = 8.dp.toPx()
-        val bottom = size.height - 8.dp.toPx()
-        val step = if (closes.size > 1) (right - left) / (closes.size - 1) else 0f
-        val path = Path()
-        closes.forEachIndexed { index, value ->
-            val x = left + step * index
-            val y = bottom - ((value - minValue) / span * (bottom - top)).toFloat()
-            if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
-        }
-        drawPath(path, color = Cyan, style = Stroke(width = 2.2.dp.toPx()))
-        val area = Path().apply {
-            addPath(path)
-            lineTo(right, bottom)
-            lineTo(left, bottom)
-            close()
-        }
-        drawPath(area, color = Cyan.copy(alpha = 0.08f))
-        drawLine(TextMuted.copy(alpha = 0.25f), Offset(left, bottom), Offset(right, bottom), 1.dp.toPx())
+private fun MarketMetric(label: String, value: Double?, compact: Boolean = false) {
+    Column(horizontalAlignment = Alignment.Start) {
+        Text(label, color = TextMuted, fontSize = 9.sp)
+        Text(value?.let { if (compact) formatCompact(it) else formatPrice(it) } ?: "—", color = TextMain, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     }
+}
+
+@Composable
+private fun LegendDot(color: Color, label: String) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.size(6.dp).background(color, RoundedCornerShape(50)))
+        Text(label, color = TextMuted, fontSize = 9.sp)
+    }
+}
+
+@Composable
+private fun FinancialChart(
+    candles: List<Candle>,
+    style: String,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val visibleCount = minOf(candles.size, 110)
+    val start = candles.size - visibleCount
+    val visible = candles.takeLast(visibleCount)
+    val moving5 = movingAverage(candles.map { it.close }, 5).takeLast(visibleCount)
+    val moving20 = movingAverage(candles.map { it.close }, 20).takeLast(visibleCount)
+    Canvas(modifier.pointerInput(candles.size, visibleCount) {
+        detectTapGestures { point ->
+            val left = 7.dp.toPx()
+            val right = size.width - 7.dp.toPx()
+            val step = (right - left) / visibleCount.coerceAtLeast(1)
+            val local = (((point.x - left) / step).toInt()).coerceIn(0, visibleCount - 1)
+            onSelect(start + local)
+        }
+    }) {
+        if (visible.isEmpty()) return@Canvas
+        val left = 7.dp.toPx()
+        val right = size.width - 7.dp.toPx()
+        val top = 8.dp.toPx()
+        val priceBottom = size.height * 0.71f
+        val volumeTop = size.height * 0.78f
+        val bottom = size.height - 5.dp.toPx()
+        val high = visible.maxOf { it.high }
+        val low = visible.minOf { it.low }
+        val span = (high - low).coerceAtLeast(0.000001)
+        val maxVolume = visible.maxOf { it.volume }.coerceAtLeast(1.0)
+        val step = (right - left) / visible.size.coerceAtLeast(1)
+        val bodyWidth = (step * 0.58f).coerceAtLeast(1.5f)
+        fun priceY(value: Double) = priceBottom - ((value - low) / span).toFloat() * (priceBottom - top)
+        for (row in 0..4) {
+            val y = top + (priceBottom - top) * row / 4f
+            drawLine(TextMuted.copy(alpha = 0.17f), Offset(left, y), Offset(right, y), 0.7.dp.toPx())
+        }
+        if (style == "line") {
+            val path = Path()
+            visible.forEachIndexed { index, candle ->
+                val x = left + step * (index + 0.5f)
+                val y = priceY(candle.close)
+                if (index == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            drawPath(path, Cyan, style = Stroke(width = 2.dp.toPx()))
+        } else {
+            visible.forEachIndexed { index, candle ->
+                val x = left + step * (index + 0.5f)
+                val color = if (candle.close >= candle.open) Up else Down
+                drawLine(color, Offset(x, priceY(candle.high)), Offset(x, priceY(candle.low)), 1.dp.toPx())
+                val openY = priceY(candle.open)
+                val closeY = priceY(candle.close)
+                val bodyTop = minOf(openY, closeY)
+                val bodyHeight = maxOf(abs(closeY - openY), 1.5f.dp.toPx())
+                drawRect(color, Offset(x - bodyWidth / 2f, bodyTop), androidx.compose.ui.geometry.Size(bodyWidth, bodyHeight))
+            }
+        }
+        // Moving averages use only the downloaded OHLC closes.
+        listOf(moving5 to Cyan, moving20 to Warn).forEach { (series, color) ->
+            val path = Path()
+            var started = false
+            series.forEachIndexed { index, value ->
+                if (value != null) {
+                    val x = left + step * (index + 0.5f)
+                    val y = priceY(value)
+                    if (!started) { path.moveTo(x, y); started = true } else path.lineTo(x, y)
+                } else started = false
+            }
+            drawPath(path, color.copy(alpha = 0.9f), style = Stroke(width = 1.1.dp.toPx()))
+        }
+        visible.forEachIndexed { index, candle ->
+            val x = left + step * (index + 0.5f)
+            val color = if (candle.close >= candle.open) Up else Down
+            val volumeHeight = (candle.volume / maxVolume).toFloat() * (bottom - volumeTop)
+            drawRect(color.copy(alpha = 0.55f), Offset(x - bodyWidth / 2f, bottom - volumeHeight), androidx.compose.ui.geometry.Size(bodyWidth, volumeHeight))
+        }
+        drawLine(TextMuted.copy(alpha = 0.3f), Offset(left, volumeTop), Offset(right, volumeTop), 0.8.dp.toPx())
+        if (selectedIndex in candles.indices && selectedIndex >= start) {
+            val local = selectedIndex - start
+            val selected = visible[local]
+            val x = left + step * (local + 0.5f)
+            drawLine(Cyan.copy(alpha = 0.55f), Offset(x, top), Offset(x, bottom), 0.8.dp.toPx())
+            drawCircle(Cyan, radius = 3.dp.toPx(), center = Offset(x, priceY(selected.close)))
+        }
+    }
+}
+
+private fun movingAverage(values: List<Double>, period: Int): List<Double?> {
+    if (period <= 0) return values.map { null }
+    return values.indices.map { index ->
+        if (index + 1 < period) null
+        else values.subList(index + 1 - period, index + 1).average()
+    }
+}
+
+@Composable
+private fun LocalTechnicalSummary(candles: List<Candle>) {
+    val closes = candles.map { it.close }
+    val last = closes.lastOrNull()
+    val previous = closes.getOrNull(closes.lastIndex - 1)
+    val sma5 = movingAverage(closes, 5).lastOrNull()
+    val sma20 = movingAverage(closes, 20).lastOrNull()
+    val change = if (last != null && previous != null && previous != 0.0) (last - previous) / previous * 100 else null
+    val gains = closes.zipWithNext { a, b -> max(b - a, 0.0) }
+    val losses = closes.zipWithNext { a, b -> max(a - b, 0.0) }
+    val avgGain = gains.takeLast(14).average()
+    val avgLoss = losses.takeLast(14).average()
+    val rsi = when {
+        closes.size < 15 -> null
+        avgLoss == 0.0 -> 100.0
+        else -> 100.0 - (100.0 / (1.0 + avgGain / avgLoss))
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("本地技术摘要", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            Text("根据当前下载的 OHLC 收盘序列计算；短样本 RSI 为简化展示值，并非供应商独立研究评级。", color = TextMuted, fontSize = 9.sp)
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                MarketMetric("MA5", sma5)
+                MarketMetric("MA20", sma20)
+                MarketMetric("RSI 14", rsi)
+                MarketMetric("区间变化", change)
+            }
+        }
+    }
+}
+
+@Composable
+private fun IndicatorResultCard(root: JsonObject?, indicator: String) {
+    val items = root?.getAsJsonArray("items")
+    val available = root?.get("available")?.asBoolean ?: false
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("${indicator.uppercase()} 指标序列", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            if (!available || items == null || items.size() == 0) {
+                Text(root?.string("provider_error") ?: root?.string("note") ?: "当前套餐或市场不支持此项指标。", color = TextMuted, fontSize = 11.sp)
+            } else {
+                items.take(24).forEach { element ->
+                    val row = element.asJsonObject
+                    val values = row.entrySet().filter { it.key != "time" }.map { it.key to it.value.toString().trim('"') }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(row.string("time").take(16), color = TextMuted, fontSize = 9.sp)
+                        Text(values.joinToString(" · ") { "${it.first}: ${it.second}" }, color = TextMain, fontSize = 9.sp, maxLines = 2)
+                    }
+                }
+            }
+            Text("数据源：${root?.string("source") ?: "Twelve Data"} · 状态 ${root?.string("data_status") ?: "unavailable"}", color = TextMuted, fontSize = 9.sp)
+        }
+    }
+}
+
+@Composable
+private fun JsonDataCard(title: String, root: JsonObject?, dataset: String) {
+    Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(16.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text(title, color = TextMain, fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            if (root == null) {
+                Text("尚未请求数据。", color = TextMuted, fontSize = 11.sp)
+                return@Column
+            }
+            if (root.get("available")?.asBoolean == false) {
+                Text(root.string("provider_error").ifBlank { root.string("note").ifBlank { "当前套餐或证券覆盖未提供该数据。" } }, color = TextMuted, fontSize = 11.sp)
+                return@Column
+            }
+            val data = root.get("data")
+            val records = when {
+                data == null || data.isJsonNull -> emptyList()
+                data.isJsonArray -> data.asJsonArray.mapNotNull { el -> if (el.isJsonObject) el.asJsonObject else null }
+                data.isJsonObject -> listOf(data.asJsonObject)
+                else -> emptyList()
+            }
+            if (records.isEmpty()) {
+                val excluded = setOf("available", "observed_at", "meta", "source", "data_status", "note", "dataset", "symbol", "exchange_code", "period")
+                val profile = root.entrySet().filter { it.key !in excluded }
+                if (profile.isEmpty()) Text("该证券没有返回此项数据。", color = TextMuted, fontSize = 11.sp)
+                else profile.take(20).forEach { (key, value) ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text(key.replace('_', ' '), color = TextMuted, fontSize = 10.sp)
+                        Text(value.toString().trim('"'), color = TextMain, fontSize = 10.sp)
+                    }
+                }
+            } else {
+                records.take(6).forEachIndexed { index, row ->
+                    if (index > 0) Spacer(Modifier.height(1.dp).fillMaxWidth().background(TextMuted.copy(alpha = 0.15f)))
+                    Text(row.string("fiscal_date").ifBlank { row.string("date").ifBlank { row.string("quarter").ifBlank { "记录 ${index + 1}" } } }, color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                    row.entrySet().filter { it.key !in setOf("fiscal_date", "date", "quarter") }.take(18).forEach { (key, value) ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(key.replace('_', ' '), color = TextMuted, fontSize = 9.sp, modifier = Modifier.weight(1f))
+                            Text(value.toString().trim('"'), color = TextMain, fontSize = 9.sp, maxLines = 2)
+                        }
+                    }
+                }
+            }
+            Text("来源 ${root.string("source").ifBlank { "Twelve Data" }} · ${root.string("data_status").ifBlank { "reference" }} · ${shortTime(root.string("observed_at"))}", color = TextMuted, fontSize = 9.sp)
+        }
+    }
+}
+
+private fun formatCompact(value: Double): String = when {
+    abs(value) >= 1_000_000_000 -> String.format(Locale.US, "%.2fB", value / 1_000_000_000)
+    abs(value) >= 1_000_000 -> String.format(Locale.US, "%.2fM", value / 1_000_000)
+    abs(value) >= 10_000 -> String.format(Locale.US, "%.1fK", value / 1_000)
+    else -> String.format(Locale.US, "%.0f", value)
 }
 
 @Composable
