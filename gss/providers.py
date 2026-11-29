@@ -324,6 +324,17 @@ def exchange_market_state(exchange_code=None, country=None):
     return items
 
 
+
+def technical_indicator(symbol, exchange, interval="1d", indicator="sma", period=14):
+    """Call the allow-listed vendor technical indicator adapter."""
+    return twelvedata.technical_indicator(symbol, exchange, interval, indicator, period)
+
+
+def fundamental_data(symbol, exchange, dataset, period="quarterly", outputsize=8):
+    """Call a company fundamentals endpoint only when a user opens that tab."""
+    return twelvedata.fundamental_data(symbol, exchange, dataset, period, outputsize)
+
+
 def provider_usage():
     now = time.time()
     if _USAGE_CACHE["value"] is not None and now - _USAGE_CACHE["at"] < 600:
