@@ -7,7 +7,7 @@ from .migrations import migrate
 from .security import hash_password,verify_password,issue_token,read_token
 from .marketdata import instruments, ingest_demo, latest, quote, sources, upsert_discovered_instruments
 from .trading import submit_order, cancel_order, orders, portfolio, set_fee_bps, trade_history
-from .providers import refresh_quotes, yahoo_candles, rss_news, provider_health, search_catalog, exchange_market_state, provider_usage, refresh_instrument_quote, global_exchange_catalog
+from .providers import refresh_quotes, yahoo_candles, rss_news, provider_health, search_catalog, exchange_market_state, provider_usage, refresh_instrument_quote, global_exchange_catalog, technical_indicator, fundamental_data
 from .news import create_source, list_sources, set_source_status, create_article, moderate_article, get_articles, get_article
 ENV=os.getenv('GSS_ENV','development').lower()
 SECRET=os.getenv('GSS_TOKEN_SECRET','')
@@ -40,7 +40,7 @@ class Handler(BaseHTTPRequestHandler):
  def log_message(self,fmt,*args): print('[GSS]',fmt%args)
  def _limited(self):
   now=time.time(); path=urlparse(self.path).path; key=(self.client_address[0],path); window=int(now//60)
-  provider_paths=('/markets/search','/markets/market-state','/markets/exchanges','/markets/candles','/markets/quotes','/markets/instruments/import')
+  provider_paths=('/markets/search','/markets/market-state','/markets/exchanges','/markets/candles','/markets/quotes','/markets/instruments/import','/markets/snapshot','/markets/technicals','/markets/fundamentals')
   limit=RATE_LIMIT
   if path in provider_paths and provider_health()['twelve_data']['configured']:
    try: limit=min(RATE_LIMIT,max(1,int(os.getenv('GSS_PROVIDER_API_PER_MINUTE','20'))))
@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
   if not self._guard(): return
   try:
    p=urlparse(self.path).path
-   provider_backed_paths=('/markets/search','/markets/market-state','/markets/exchanges','/markets/candles','/markets/quotes')
+   provider_backed_paths=('/markets/search','/markets/market-state','/markets/exchanges','/markets/candles','/markets/quotes','/markets/snapshot','/markets/technicals','/markets/fundamentals')
    if p in provider_backed_paths and provider_health()['twelve_data']['configured']:
     self.require()
    if p in ('/','/app','/admin-ui') or p.startswith('/assets/'):
@@ -167,6 +167,75 @@ class Handler(BaseHTTPRequestHandler):
     statuses={x.get('data_status','unavailable') for x in items}
     data_status=(next(iter(statuses)) if len(statuses)==1 else ('mixed' if statuses else 'unavailable'))
     return send(self,200,{'items':items,'data_status':data_status,'source':'provider-adapters','observed_at':state.get('refreshed_at'),'refresh':state,'licensed_live_feed_connected':False})
+   if p=='/markets/movers':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    direction=q.get('direction',['gainers'])[0].lower()
+    if direction not in ('gainers','losers'):
+     return send(self,400,{'error':'direction must be gainers or losers'})
+    limit=min(max(int(q.get('limit',[20])[0]),1),100)
+    rows=[x for x in latest(DB,500) if x.get('change_pct') is not None and x.get('data_status') not in ('demo','unavailable')]
+    rows.sort(key=lambda x: float(x.get('change_pct') or 0),reverse=(direction=='gainers'))
+    return send(self,200,{'items':rows[:limit],'direction':direction,'source':'local-covered-instruments','data_status':'mixed','complete_universe':False,'note':'仅统计本地已导入且已有报价的证券，不代表全市场排行'})
+   if p=='/markets/snapshot':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    symbol=str(q.get('symbol',[''])[0]).strip().upper()
+    exchange=str(q.get('exchange',[''])[0]).strip().upper() or None
+    if not symbol:
+     return send(self,400,{'error':'symbol is required'})
+    rows=instruments(DB,symbol,exchange,limit=5)
+    matched=[x for x in rows if x.get('symbol','').upper()==symbol and (not exchange or x.get('exchange_code','').upper()==exchange)]
+    if not matched:
+     return send(self,404,{'error':'Instrument not found; import the exact symbol and exchange first'})
+    instrument=matched[0]
+    result=refresh_instrument_quote(DB,instrument)
+    item=result.get('quote') if result.get('status')=='ok' else quote(DB,symbol,exchange)
+    if not item:
+     return send(self,200,{'available':False,'instrument':instrument,'quote':None,'provider_error':result.get('error'),'data_status':'unavailable'})
+    return send(self,200,{'available':True,'instrument':instrument,'quote':item,'refresh':{'status':result.get('status'),'error':result.get('error')},'market_depth':{'available':False,'level2_supported':False,'note':'当前供应商未提供可用的 Level 2 逐档盘口；仅可显示最佳买卖价'},'observed_at':item.get('observed_at'),'received_at':item.get('received_at')})
+   if p=='/markets/depth':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    symbol=str(q.get('symbol',[''])[0]).strip().upper()
+    exchange=str(q.get('exchange',[''])[0]).strip().upper() or None
+    item=quote(DB,symbol,exchange) if symbol else None
+    if not item:
+     return send(self,200,{'available':False,'symbol':symbol,'exchange':exchange,'bids':[],'asks':[],'level2_supported':False,'note':'暂无可信最佳报价；未接入 Level 2 深度行情'})
+    bids=[{'price':item.get('bid'),'size':None}] if item.get('bid') is not None else []
+    asks=[{'price':item.get('ask'),'size':None}] if item.get('ask') is not None else []
+    return send(self,200,{'available':bool(bids or asks),'symbol':symbol,'exchange':exchange,'bids':bids,'asks':asks,'level2_supported':False,'source':item.get('source'),'data_status':item.get('data_status'),'observed_at':item.get('observed_at'),'note':'仅最佳买卖报价；不代表完整 Level 2 盘口或挂单队列'})
+   if p=='/markets/technicals':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    symbol=str(q.get('symbol',[''])[0]).strip().upper()
+    exchange=str(q.get('exchange',[''])[0]).strip().upper()
+    indicator=str(q.get('indicator',['sma'])[0]).lower()
+    interval=str(q.get('interval',['1d'])[0]).lower()
+    period=min(max(int(q.get('period',[14])[0]),2),200)
+    if not symbol or not exchange:
+     return send(self,400,{'error':'symbol and exchange are required'})
+    try:
+     data=technical_indicator(symbol,exchange,interval,indicator,period)
+     return send(self,200,{'available':True,**data})
+    except Exception as exc:
+     return send(self,200,{'available':False,'symbol':symbol,'exchange_code':exchange,'indicator':indicator.upper(),'interval':interval,'items':[],'source':'twelve-data','data_status':'unavailable','provider_error':str(exc)[:160],'note':'供应商套餐、交易所覆盖或请求额度可能不支持此指标'})
+   if p=='/markets/fundamentals':
+    from urllib.parse import parse_qs
+    q=parse_qs(urlparse(self.path).query)
+    symbol=str(q.get('symbol',[''])[0]).strip().upper()
+    exchange=str(q.get('exchange',[''])[0]).strip().upper()
+    dataset=str(q.get('type',['profile'])[0]).lower()
+    period=str(q.get('period',['quarterly'])[0]).lower()
+    outputsize=min(max(int(q.get('limit',[8])[0]),1),20)
+    if not symbol or not exchange:
+     return send(self,400,{'error':'symbol and exchange are required'})
+    try:
+     data=fundamental_data(symbol,exchange,dataset,period,outputsize)
+     available=bool(data.get('data'))
+     return send(self,200,{'available':available,**data,'note':None if available else '该证券/交易所/账户套餐当前没有返回此项数据'})
+    except Exception as exc:
+     return send(self,200,{'available':False,'symbol':symbol,'exchange_code':exchange,'dataset':dataset,'period':period,'data':[],'source':'twelve-data','data_status':'unavailable','provider_error':str(exc)[:160],'note':'该数据集可能未包含在当前供应商套餐或交易所覆盖中'})
    if p.startswith('/markets/quote/'):
     from urllib.parse import parse_qs
     q=parse_qs(urlparse(self.path).query)
