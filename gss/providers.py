@@ -357,12 +357,14 @@ def refresh_instrument_quote(db, instrument):
         result = {"status": "unavailable", "symbol": row["symbol"], "error": error or "unavailable"}
         _ONE_QUOTE_CACHE[key] = {"at": now, "result": result}
         return result
+    received_at = datetime.now(timezone.utc).isoformat()
     with db.connect() as connection:
         connection.execute(
             "INSERT INTO market_quotes(instrument_id,price,bid,ask,volume,change_pct,currency,data_status,source,observed_at) VALUES(?,?,?,?,?,?,?,?,?,?)",
             (row["id"], item["price"], item.get("bid"), item.get("ask"), item["volume"],
              item["change_pct"], item["currency"], item["data_status"], item["source"], item["observed_at"]),
         )
+    item["received_at"] = received_at
     result = {"status": "ok", "symbol": row["symbol"], "quote": item}
     _ONE_QUOTE_CACHE[key] = {"at": now, "result": result}
     return result
