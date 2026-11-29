@@ -16,7 +16,7 @@ import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
-UA = "GlobalStockSimulator/1.0 (+https://github.com/bingjx2013-lang/GlobalStockSimulator)"
+UA = "GlobalStockSimulator/1.2 (+https://github.com/bingjx2013-lang/GlobalStockSimulator)"
 _QUOTE_TTL_SECONDS = 60
 _NEWS_TTL_SECONDS = 300
 _LOCK = threading.Lock()
