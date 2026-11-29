@@ -22,7 +22,7 @@ jobs:
       - name: Verify v1.2.0 release version and exact manually selected commit
         shell: bash
         run: |
-          test "$(tr -d '\r\n' < VERSION.txt)" = "1.1.0"
+          test "$(tr -d '\r\n' < VERSION.txt)" = "1.2.0"
           test "$(git rev-parse HEAD)" = "${{ github.sha }}"
 
       - name: Set up JDK 17
