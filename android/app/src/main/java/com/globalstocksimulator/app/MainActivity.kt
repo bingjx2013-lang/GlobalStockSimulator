@@ -398,6 +398,10 @@ private fun MarketsScreen(
     var searching by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
+    var moverRows by remember { mutableStateOf<List<Quote>>(emptyList()) }
+    var moverDirection by remember { mutableStateOf("gainers") }
+    var moversLoading by remember { mutableStateOf(false) }
+    var moversError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val merged = remember(quotes, instruments) { mergeQuotes(quotes, instruments) }
     val filtered = remember(merged, query) {
@@ -450,6 +454,57 @@ private fun MarketsScreen(
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("全球市场 · ${filtered.size} 个标的", color = TextMuted, fontSize = 11.sp)
                 Text(dataStatusSummary(filtered), color = Cyan, fontSize = 10.sp)
+            }
+        }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel), shape = RoundedCornerShape(14.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                        Text("覆盖证券涨跌榜", color = TextMain, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("非全市场排行", color = TextMuted, fontSize = 9.sp)
+                    }
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("gainers" to "涨幅榜", "losers" to "跌幅榜").forEach { (direction, label) ->
+                            OutlinedButton(
+                                onClick = {
+                                    moverDirection = direction
+                                    scope.launch {
+                                        moversLoading = true
+                                        moversError = null
+                                        try {
+                                            val result = withContext(Dispatchers.IO) { api.movers("Bearer $token", direction, 10) }
+                                            moverRows = parseQuotes(result)
+                                            if (moverRows.isEmpty()) moversError = "当前已覆盖证券中暂无可用排名"
+                                        } catch (e: Exception) {
+                                            moversError = friendlyError(e)
+                                        } finally {
+                                            moversLoading = false
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.weight(1f)
+                            ) { Text(label, color = if (moverDirection == direction) Cyan else TextMuted, fontSize = 11.sp) }
+                        }
+                    }
+                    if (moversLoading) CircularProgressIndicator(color = Cyan, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                    if (moversError != null) Text(moversError!!, color = TextMuted, fontSize = 10.sp)
+                    if (moverRows.isNotEmpty()) {
+                        moverRows.take(5).forEach { row ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { onSelect(row) }.padding(vertical = 3.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("${row.symbol} · ${row.exchange}", color = TextMain, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text(row.name, color = TextMuted, fontSize = 9.sp, maxLines = 1)
+                                }
+                                Text(row.changePct?.let { (if (it >= 0) "+" else "") + String.format(Locale.US, "%.2f%%", it) } ?: "—",
+                                    color = if ((row.changePct ?: 0.0) >= 0) Up else Down, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
             }
         }
         if (remoteResults.isNotEmpty()) {
