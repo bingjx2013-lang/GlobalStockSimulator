@@ -46,13 +46,54 @@ jobs:
       - name: Build Android debug APK
         run: gradle --no-daemon -p android assembleDebug
 
-      - name: Package exact source and debug APK
+      - name: Install Word log dependency
+        run: python -m pip install python-docx
+
+      - name: Package exact source, network patch, update log and debug APK
         shell: bash
         run: |
-          mkdir -p dist
+          set -euo pipefail
+          mkdir -p dist/network_patch/files
           git archive --format=zip --output=dist/GlobalStockSimulator_v1.1.0_Source.zip HEAD
           cp android/app/build/outputs/apk/debug/app-debug.apk dist/GlobalStockSimulator_v1.1.0_android-debug.apk
-          sha256sum dist/GlobalStockSimulator_v1.1.0_Source.zip dist/GlobalStockSimulator_v1.1.0_android-debug.apk > dist/SHA256SUMS.txt
+          git diff --binary HEAD^1 HEAD -- .env.example docs/API.md gss tests > dist/network_patch/GlobalStockSimulator_v1.1.0_NetworkPatch.patch
+          git diff --name-status HEAD^1 HEAD -- .env.example docs/API.md gss tests > dist/network_patch/CHANGED_FILES.txt
+          while IFS= read -r file; do
+            [ -n "$file" ] || continue
+            mkdir -p "dist/network_patch/files/$(dirname "$file")"
+            cp "$file" "dist/network_patch/files/$file"
+          done < <(git diff --name-only HEAD^1 HEAD -- .env.example docs/API.md gss tests)
+          (cd dist/network_patch && zip -qr ../GlobalStockSimulator_v1.1.0_NetworkPatch.zip .)
+          python - <<'PY'
+          from docx import Document
+          doc = Document()
+          doc.add_heading("Global Stock Simulator v1.1.0 更新日志", 0)
+          doc.add_paragraph("版本：v1.1.0")
+          doc.add_paragraph("交付基线：经 CI 验证的 main 分支提交。")
+          doc.add_heading("主要更新", level=1)
+          for item in [
+              "增加可选 Twelve Data REST 行情适配，支持报价及 1m、5m、1d K 线。",
+              "增加全球证券搜索、交易所目录、MIC 精确导入和交易所开闭市状态查询。",
+              "Android 客户端增加全球证券搜索/导入，并将交易所代码贯穿行情、图表和模拟下单。",
+              "默认行情状态为 delayed；只有逐交易所确认实时权限和展示权后才允许配置 real_time。",
+              "腾讯公共 QT 标记为 unverified，仅供显示，不允许用于普通模拟成交；Yahoo Finance 标记为 delayed。",
+              "增加行情轮询额度控制、缓存、供应商限流、报价新鲜度校验和过期行情拦截。",
+              "修正供应商市场状态字符串 false 被误判为 True 的问题。",
+          ]:
+              doc.add_paragraph(item, style="List Bullet")
+          doc.add_heading("自动化验证", level=1)
+          for item in [
+              "Python 单元测试和 HTTP 集成测试。",
+              "PostgreSQL 适配集成测试。",
+              "Android Debug APK 构建。",
+          ]:
+              doc.add_paragraph(item, style="List Bullet")
+          doc.add_heading("部署与限制", level=1)
+          doc.add_paragraph("Twelve Data API Key 仅通过托管平台 Secret 配置，不写入源码或日志。默认 entitlement 为 delayed。实时交易所授权、数据展示及再分发权必须逐交易所确认。当前版本采用 REST 轮询，不提供 WebSocket 实时流，也不连接真实券商。")
+          doc.add_paragraph("Android 产物为 unsigned/debug APK，仅供测试安装。")
+          doc.save("dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx")
+          PY
+          sha256sum dist/GlobalStockSimulator_v1.1.0_Source.zip dist/GlobalStockSimulator_v1.1.0_android-debug.apk dist/GlobalStockSimulator_v1.1.0_NetworkPatch.zip dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx > dist/SHA256SUMS.txt
 
       - name: Upload release build artifacts
         uses: actions/upload-artifact@v4
@@ -80,6 +121,8 @@ jobs:
             ## Downloads
             - `GlobalStockSimulator_v1.1.0_Source.zip`: exact source snapshot.
             - `GlobalStockSimulator_v1.1.0_android-debug.apk`: unsigned/debug Android APK for testing.
+            - `GlobalStockSimulator_v1.1.0_NetworkPatch.zip`: server/network source patch and binary diff.
+            - `GlobalStockSimulator_v1.1.0_UpdateLog.docx`: Word-format update log.
             - `SHA256SUMS.txt`: SHA-256 checksums.
 
             ## Limitations
@@ -87,6 +130,8 @@ jobs:
           files: |
             dist/GlobalStockSimulator_v1.1.0_Source.zip
             dist/GlobalStockSimulator_v1.1.0_android-debug.apk
+            dist/GlobalStockSimulator_v1.1.0_NetworkPatch.zip
+            dist/GlobalStockSimulator_v1.1.0_UpdateLog.docx
             dist/SHA256SUMS.txt
           fail_on_unmatched_files: true
           generate_release_notes: true
