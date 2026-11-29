@@ -1,6 +1,6 @@
 """Deterministic cash-equity paper trading. All cash is integer minor units."""
 from decimal import Decimal, ROUND_HALF_UP
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 TRADING_SCHEMA = '''
 CREATE TABLE IF NOT EXISTS trading_settings(key TEXT PRIMARY KEY,value TEXT NOT NULL);
@@ -12,6 +12,28 @@ CREATE TABLE IF NOT EXISTS trades(id INTEGER PRIMARY KEY AUTOINCREMENT,order_id 
 CREATE INDEX IF NOT EXISTS idx_trades_account ON trades(account_id,id DESC);
 '''
 TRUSTED = {'real_time', 'delayed', 'end_of_day'}
+MAX_QUOTE_AGE = {
+    'real_time': timedelta(minutes=15),
+    'delayed': timedelta(hours=36),
+    'end_of_day': timedelta(days=7),
+}
+
+
+def _validate_quote_freshness(quote, now=None):
+    status = quote['data_status']
+    max_age = MAX_QUOTE_AGE.get(status)
+    if max_age is None:
+        raise ValueError('Untrusted quote status; demo/test/unverified quotes cannot be used in normal trading')
+    raw = str(quote['observed_at']).replace('Z', '+00:00')
+    observed = datetime.fromisoformat(raw)
+    if observed.tzinfo is None:
+        observed = observed.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    age = current - observed.astimezone(timezone.utc)
+    if age < timedelta(minutes=-5):
+        raise ValueError('Quote timestamp is in the future; order not accepted')
+    if age > max_age:
+        raise ValueError('Quote is stale; refresh market data before placing an order')
 def init_trading(db):
     with db.connect() as c: c.executescript(TRADING_SCHEMA)
 def _minor(price):
@@ -34,8 +56,10 @@ def submit_order(db, user_id, symbol, side, quantity, order_type='market', limit
         if not inst: raise LookupError('Instrument not found')
         q=c.execute('SELECT * FROM market_quotes WHERE instrument_id=? ORDER BY id DESC LIMIT 1',(inst['id'],)).fetchone()
         if not q: raise ValueError('No quote available; order not accepted')
-        if q['data_status'] not in TRUSTED and not (allow_demo and q['data_status']=='demo'):
-            raise ValueError('Untrusted quote status; demo/test quotes cannot be used in normal trading')
+        if q['data_status'] == 'demo' and allow_demo:
+            pass
+        else:
+            _validate_quote_freshness(q)
         execution_quote = q['ask'] if side=='buy' and q['ask'] is not None else (q['bid'] if side=='sell' and q['bid'] is not None else q['price'])
         price=Decimal(str(execution_quote))
         if price<=0: raise ValueError('Invalid quote price')
